@@ -2,8 +2,8 @@
   "name": "pi-prompt-form",
   "$schema": "../node_modules/nx/schemas/project-schema.json",
   "projectType": "library",
-  "root": "pi-prompt-form",
   "sourceRoot": "pi-prompt-form/extensions",
+  "tags": ["npm:public", "project:extension", "status:supported"],
   "targets": {
     "typecheck": {
       "executor": "nx:run-commands",
@@ -20,15 +20,15 @@
       }
     },
     "lint": {
-      "executor": "@nx/eslint:lint",
       "options": {
-        "lintFilePatterns": [
-          "{projectRoot}/**/*.ts",
-          "{projectRoot}/**/*.js",
-          "{projectRoot}/**/*.mts",
-          "{projectRoot}/**/*.mjs",
-          "{projectRoot}/**/*.cts",
-          "{projectRoot}/**/*.cjs"
+        "args": [
+          "--no-error-on-unmatched-pattern",
+          "pi-prompt-form/**/*.ts",
+          "pi-prompt-form/**/*.js",
+          "pi-prompt-form/**/*.mts",
+          "pi-prompt-form/**/*.mjs",
+          "pi-prompt-form/**/*.cts",
+          "pi-prompt-form/**/*.cjs"
         ]
       }
     },
@@ -59,6 +59,5 @@
         "cwd": "{projectRoot}"
       }
     }
-  },
-  "tags": ["npm:public", "project:extension", "status:supported"]
+  }
 }

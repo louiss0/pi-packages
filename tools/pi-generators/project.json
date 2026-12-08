@@ -4,6 +4,13 @@
   "projectType": "library",
   "root": "tools/pi-generators",
   "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node --test tools/pi-generators/src/generators/shared.test.cjs",
+        "cwd": "{workspaceRoot}"
+      }
+    },
     "check": {
       "executor": "nx:run-commands",
       "options": {

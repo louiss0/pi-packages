@@ -2,7 +2,6 @@
   "name": "pi-form-components",
   "$schema": "../node_modules/nx/schemas/project-schema.json",
   "projectType": "library",
-  "root": "pi-form-components",
   "tags": ["npm:public", "scope:shared", "project:package", "status:supported"],
   "targets": {
     "typecheck": {
@@ -27,9 +26,8 @@
       }
     },
     "test": {
-      "executor": "@nx/vitest:test",
       "options": {
-        "configFile": "{projectRoot}/vitest.config.ts"
+        "config": "../{projectRoot}/vitest.config.ts"
       }
     },
     "metadata": {

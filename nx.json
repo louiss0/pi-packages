@@ -39,13 +39,50 @@
       "plugin": "@nx/eslint/plugin",
       "options": {
         "targetName": "lint"
-      }
+      },
+      "exclude": [
+        "pi-bash-tooljack-nu/**/*",
+        "pi-prompt-form/**/*",
+        "pi-prompt-guard/**/*",
+        "pi-session-manager/**/*",
+        "pi-tiered-subagents/**/*"
+      ]
     },
     {
       "plugin": "@nx/vitest",
       "options": {
         "testTargetName": "test"
-      }
+      },
+      "exclude": [
+        "pi-bash-tooljack-nu/**/*",
+        "pi-form-components/**/*"
+      ]
+    },
+    {
+      "plugin": "@nx/eslint/plugin",
+      "options": {
+        "cwd": "workspaceRoot",
+        "targetName": "lint"
+      },
+      "include": [
+        "pi-bash-tooljack-nu/**/*",
+        "pi-prompt-form/**/*",
+        "pi-prompt-guard/**/*",
+        "pi-session-manager/**/*",
+        "pi-tiered-subagents/**/*"
+      ]
+    },
+    {
+      "plugin": "@nx/vitest",
+      "options": {
+        "testMode": "run",
+        "cwd": "workspaceRoot",
+        "testTargetName": "test"
+      },
+      "include": [
+        "pi-bash-tooljack-nu/**/*",
+        "pi-form-components/**/*"
+      ]
     }
   ],
   "release": {
@@ -81,6 +118,16 @@
     }
   },
   "targetDefaults": {
+    "check": {
+      "inputs": ["default", "^default", "{workspaceRoot}/biome.json"]
+    },
+    "metadata": {
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/tools/validate-package-metadata.mjs"
+      ]
+    },
     "test": {
       "dependsOn": [
         "^typecheck"

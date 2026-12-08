@@ -3,6 +3,7 @@
   "$schema": "../node_modules/nx/schemas/project-schema.json",
   "projectType": "library",
   "sourceRoot": "pi-bash-tooljack-nu/src",
+  "tags": ["npm:public", "project:extension", "status:supported"],
   "targets": {
     "typecheck": {
       "executor": "nx:run-commands",
@@ -12,15 +13,17 @@
       }
     },
     "test": {
-      "executor": "@nx/vitest:test",
       "options": {
-        "configFile": "{projectRoot}/vitest.config.ts"
+        "config": "../{projectRoot}/vitest.config.ts"
       }
     },
     "lint": {
-      "executor": "@nx/eslint:lint",
       "options": {
-        "lintFilePatterns": ["{projectRoot}/**/*.ts", "{projectRoot}/**/*.js"]
+        "args": [
+          "--no-error-on-unmatched-pattern",
+          "pi-bash-tooljack-nu/**/*.ts",
+          "pi-bash-tooljack-nu/**/*.js"
+        ]
       }
     },
     "check": {
@@ -37,13 +40,11 @@
         "cwd": "{workspaceRoot}"
       }
     },
-
     "metadata": {
       "executor": "nx:run-commands",
       "options": {
         "command": "node tools/validate-package-metadata.mjs {projectRoot}"
       }
     }
-  },
-  "tags": ["npm:public", "project:extension", "status:supported"]
+  }
 }

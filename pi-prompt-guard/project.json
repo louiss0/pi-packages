@@ -2,8 +2,8 @@
   "name": "pi-prompt-guard",
   "$schema": "../node_modules/nx/schemas/project-schema.json",
   "projectType": "library",
-  "root": "pi-prompt-guard",
   "sourceRoot": "pi-prompt-guard/extensions",
+  "tags": ["npm:public", "project:extension", "status:supported"],
   "targets": {
     "typecheck": {
       "executor": "nx:run-commands",
@@ -21,15 +21,15 @@
       }
     },
     "lint": {
-      "executor": "@nx/eslint:lint",
       "options": {
-        "lintFilePatterns": [
-          "{projectRoot}/**/*.ts",
-          "{projectRoot}/**/*.js",
-          "{projectRoot}/**/*.mts",
-          "{projectRoot}/**/*.mjs",
-          "{projectRoot}/**/*.cts",
-          "{projectRoot}/**/*.cjs"
+        "args": [
+          "--no-error-on-unmatched-pattern",
+          "pi-prompt-guard/**/*.ts",
+          "pi-prompt-guard/**/*.js",
+          "pi-prompt-guard/**/*.mts",
+          "pi-prompt-guard/**/*.mjs",
+          "pi-prompt-guard/**/*.cts",
+          "pi-prompt-guard/**/*.cjs"
         ]
       }
     },
@@ -60,6 +60,5 @@
         "cwd": "{projectRoot}"
       }
     }
-  },
-  "tags": ["npm:public", "project:extension", "status:supported"]
+  }
 }

@@ -2,8 +2,8 @@
   "name": "pi-session-manager",
   "$schema": "../node_modules/nx/schemas/project-schema.json",
   "projectType": "library",
-  "root": "pi-session-manager",
   "sourceRoot": "pi-session-manager/extensions",
+  "tags": ["npm:public", "project:extension", "status:supported"],
   "targets": {
     "typecheck": {
       "executor": "nx:run-commands",
@@ -20,15 +20,15 @@
       }
     },
     "lint": {
-      "executor": "@nx/eslint:lint",
       "options": {
-        "lintFilePatterns": [
-          "{projectRoot}/**/*.ts",
-          "{projectRoot}/**/*.js",
-          "{projectRoot}/**/*.mts",
-          "{projectRoot}/**/*.mjs",
-          "{projectRoot}/**/*.cts",
-          "{projectRoot}/**/*.cjs"
+        "args": [
+          "--no-error-on-unmatched-pattern",
+          "pi-session-manager/**/*.ts",
+          "pi-session-manager/**/*.js",
+          "pi-session-manager/**/*.mts",
+          "pi-session-manager/**/*.mjs",
+          "pi-session-manager/**/*.cts",
+          "pi-session-manager/**/*.cjs"
         ]
       }
     },
@@ -59,6 +59,5 @@
         "cwd": "{projectRoot}"
       }
     }
-  },
-  "tags": ["npm:public", "project:extension", "status:supported"]
+  }
 }

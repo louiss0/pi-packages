@@ -247,19 +247,6 @@ function writeProjectJson(tree, projectRoot, projectKind, runner) {
         },
       },
       test: getTestTarget(runner),
-      lint: {
-        executor: "@nx/eslint:lint",
-        options: {
-          lintFilePatterns: [
-            "{projectRoot}/**/*.ts",
-            "{projectRoot}/**/*.js",
-            "{projectRoot}/**/*.mts",
-            "{projectRoot}/**/*.mjs",
-            "{projectRoot}/**/*.cts",
-            "{projectRoot}/**/*.cjs",
-          ],
-        },
-      },
       check: {
         executor: "nx:run-commands",
         options: {
@@ -492,6 +479,10 @@ async function createPiPackageGenerator(tree, options, projectKind) {
   }
   configureBundledPackageBuild(tree, options.name, projectKind);
   writeProjectJson(tree, options.name, projectKind, options.runner ?? "vitest");
+  tree.write(
+    `${options.name}/eslint.config.mjs`,
+    'import baseConfig from "../eslint.config.mjs";\n\nexport default [...baseConfig];\n',
+  );
   updatePnpmWorkspace(tree, options.name);
   updateTsConfigReferences(tree, options.name);
 
