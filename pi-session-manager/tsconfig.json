@@ -26,7 +26,8 @@
         "./types/pi-extension-settings.d.ts"
       ]
     },
-    "types": ["vitest/globals", "node"]
+    "types": ["vitest/globals", "node"],
+    "ignoreDeprecations": "6.0"
   },
   "include": ["extensions/**/*.ts", "types/**/*.d.ts"]
 }

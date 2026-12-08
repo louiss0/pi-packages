@@ -4,7 +4,9 @@
     "outDir": "../dist/out-tsc",
     "module": "esnext",
     "moduleResolution": "bundler",
-    "types": ["vitest/globals", "vitest/importMeta", "vite/client", "node"]
+    "types": ["vitest/globals", "vitest/importMeta", "vite/client", "node"],
+    "ignoreDeprecations": "6.0",
+    "rootDir": "."
   },
   "include": [
     "build.config.ts",

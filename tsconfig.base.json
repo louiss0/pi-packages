@@ -17,5 +17,6 @@
     "strict": true,
     "target": "es2022",
     "customConditions": ["@code-fixer-23/source"],
+    "ignoreDeprecations": "6.0",
   },
 }

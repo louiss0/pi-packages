@@ -5,7 +5,8 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "types": ["node"],
-    "tsBuildInfoFile": "../dist/tsconfig.lib.tsbuildinfo"
+    "tsBuildInfoFile": "../dist/tsconfig.lib.tsbuildinfo",
+    "ignoreDeprecations": "6.0"
   },
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/*.spec.ts", "src/**/*.test.ts"]

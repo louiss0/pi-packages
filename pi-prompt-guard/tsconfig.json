@@ -21,7 +21,8 @@
     "useUnknownInCatchVariables": true,
     "noFallthroughCasesInSwitch": true,
     "noImplicitReturns": true,
-    "noImplicitThis": true
+    "noImplicitThis": true,
+    "ignoreDeprecations": "6.0"
   },
   "include": ["extensions/**/*.ts"],
   "references": []
