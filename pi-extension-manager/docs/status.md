@@ -1,0 +1,44 @@
+# pi-extension-manager status
+
+Slice 1 is specified in [SPEC.md](SPEC.md), published as
+[issue #13](https://github.com/louiss0/pi-packages/issues/13).
+
+## Implemented
+
+- Managed npm/git/local install, remove, update, list, show, path, and verify
+  commands in global and project scopes through Pi's package lifecycle.
+- npm discovery and registry metadata enrichment behind a provider seam.
+- Pre-install trust review with npm tarball inspection, direct local
+  inspection, and git fetch/commit inspection.
+- npm installs use the exact reviewed version; git installs use the exact
+  reviewed commit while Pi settings retain the requested mutable source for
+  future update monitoring.
+- pnpm, Bun, and modern npm build-approval capability detection and adapters.
+- Dedicated approvals view with exact script contents where recoverable.
+- pnpm pending-build detection combines CLI output with
+  `node_modules/.pnpm-workspace-state-v1.json`; newer agent-skill permission
+  requests are detected and reported as deferred.
+- Daily check-and-notify update monitor.
+- Mutation and approval history in package-owned operational state.
+- Shared-store preferences and legacy install-root detection/remediation.
+- Old third-party manager/package-cache detection.
+- Interactive menu, approval multi-select, and non-interactive text commands.
+
+## Known slice-1 limitations
+
+- Update operations use Pi's configured mutable package sources; detailed
+  pre-install trust review is guaranteed for explicit installs, not yet for
+  every package reached by a bulk update.
+- Local packages remain live paths, so review evidence can become stale if the
+  files change afterward.
+- pnpm agent-skill approval requests are visible but must still be handled
+  outside `/extmgr`.
+- Command/UI behavior has unit coverage only around core parsing and approval
+  adapters; end-to-end Pi-session coverage is still thin.
+
+## Deferred after slice 1
+
+The deferred boundary is defined in [SPEC.md](SPEC.md): package-resource
+filter editing, standalone extension management, migration import, optional
+pi-package-index discovery, pnpm agent-skill approval automation, and Yarn
+support.

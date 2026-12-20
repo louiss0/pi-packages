@@ -1,0 +1,53 @@
+{
+  "name": "@code-fixer-23/pi-extension-manager",
+  "type": "module",
+  "version": "0.1.0",
+  "keywords": [
+    "pi-package"
+  ],
+  "devDependencies": {
+    "@types/semver": "7.8.0",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "files": [
+    "extensions",
+    "src",
+    "README.md",
+    "LICENSE",
+    "!**/*.test.ts"
+  ],
+  "dependencies": {
+    "@code-fixer-23/pi-form-components": "workspace:*",
+    "@juanibiapina/pi-extension-settings": "catalog:",
+    "semver": "^7.8.6",
+    "valibot": "catalog:",
+    "yaml": "catalog:"
+  },
+  "private": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "MIT",
+  "description": "Managed Pi package lifecycle, discovery, trust review, and build approvals",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/louiss0/pi-packages",
+    "directory": "pi-extension-manager"
+  },
+  "homepage": "https://github.com/louiss0/pi-packages",
+  "bugs": {
+    "url": "https://github.com/louiss0/pi-packages/issues"
+  },
+  "pi": {
+    "extensions": [
+      "extensions",
+      "extensions/!*.test.ts"
+    ],
+    "image": ""
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  }
+}

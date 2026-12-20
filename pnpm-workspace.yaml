@@ -3,6 +3,7 @@ packages:
   - "pi-agent-resource"
   - "pi-form-components"
   - "tools/pi-generators"
+  - "pi-extension-manager"
   - "pi-tiered-subagents"
   - "pi-prompt-form"
   - "pi-prompt-guard"

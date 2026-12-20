@@ -23,6 +23,9 @@
     },
     {
       "path": "./pi-tiered-subagents"
+    },
+    {
+      "path": "./pi-extension-manager"
     }
   ],
   "compilerOptions": {
