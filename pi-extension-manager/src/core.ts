@@ -252,23 +252,38 @@ export class NpmDiscoveryProvider {
     }>(`https://registry.npmjs.org/-/v1/search?${params}`, this.fetcher);
     return (data.objects ?? [])
       .map((entry) => entry.package)
-      .filter((pkg): pkg is NpmPackageSummary => Boolean(pkg?.name))
+      .filter((pkg): pkg is NpmPackageSummary => typeof pkg?.name === "string")
       .map((pkg) => {
         const raw = pkg as NpmPackageSummary & {
           publisher?: unknown;
           links?: Record<string, unknown>;
         };
+        const publisher = personText(raw.publisher);
+        const repository =
+          repositoryText(raw.repository) ??
+          (typeof raw.links?.["repository"] === "string"
+            ? raw.links["repository"]
+            : undefined);
+        const homepage =
+          typeof raw.links?.["homepage"] === "string"
+            ? raw.links["homepage"]
+            : undefined;
+        const keywords = Array.isArray(raw.keywords)
+          ? raw.keywords.filter(
+              (keyword): keyword is string => typeof keyword === "string",
+            )
+          : undefined;
         return {
-          ...pkg,
-          ...(personText(raw.publisher)
-            ? { publisher: personText(raw.publisher)! }
+          name: raw.name,
+          ...(typeof raw.version === "string" ? { version: raw.version } : {}),
+          ...(typeof raw.description === "string"
+            ? { description: raw.description }
             : {}),
-          ...(typeof raw.links?.["repository"] === "string"
-            ? { repository: raw.links["repository"] }
-            : {}),
-          ...(typeof raw.links?.["homepage"] === "string"
-            ? { homepage: raw.links["homepage"] }
-            : {}),
+          ...(keywords?.length ? { keywords } : {}),
+          ...(typeof raw.date === "string" ? { date: raw.date } : {}),
+          ...(publisher ? { publisher } : {}),
+          ...(repository ? { repository } : {}),
+          ...(homepage ? { homepage } : {}),
         };
       })
       .slice(0, limit);
@@ -367,11 +382,21 @@ function repositoryText(value: unknown): string | undefined {
 function personText(value: unknown): string | undefined {
   if (typeof value === "string") return value;
   if (value && typeof value === "object") {
-    const person = value as { name?: unknown; email?: unknown };
-    if (typeof person.name === "string") {
+    const person = value as {
+      name?: unknown;
+      username?: unknown;
+      email?: unknown;
+    };
+    const displayName =
+      typeof person.name === "string"
+        ? person.name
+        : typeof person.username === "string"
+          ? person.username
+          : undefined;
+    if (displayName) {
       return typeof person.email === "string"
-        ? `${person.name} <${person.email}>`
-        : person.name;
+        ? `${displayName} <${person.email}>`
+        : displayName;
     }
   }
   return undefined;
