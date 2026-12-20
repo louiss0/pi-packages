@@ -2,7 +2,18 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MultiSelect } from "@code-fixer-23/pi-form-components";
-import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionCommandContext,
+  Theme,
+} from "@earendil-works/pi-coding-agent";
+import {
+  Container,
+  SelectList,
+  type SelectItem,
+  Spacer,
+  Text,
+  type TUI,
+} from "@earendil-works/pi-tui";
 import {
   NpmDiscoveryProvider,
   PiPackageLifecycle,
@@ -517,6 +528,91 @@ function compact(text: string | undefined, length = 88): string {
     : normalized;
 }
 
+function fitColumn(text: string | undefined, width: number): string {
+  const value = compact(text, width);
+  return value.padEnd(width, " ");
+}
+
+interface SearchTableWidths {
+  name: number;
+  version: number;
+  publisher: number;
+}
+
+function formatSearchTableCells(
+  name: string,
+  version: string,
+  publisher: string,
+  widths: SearchTableWidths,
+): string {
+  return [
+    fitColumn(name, widths.name),
+    fitColumn(version, widths.version),
+    fitColumn(publisher, widths.publisher),
+  ].join("  ");
+}
+
+function formatSearchTableRow(
+  pkg: import("./core").NpmPackageSummary,
+  widths: SearchTableWidths,
+): string {
+  return formatSearchTableCells(
+    pkg.name,
+    pkg.version ?? "-",
+    pkg.publisher ?? "-",
+    widths,
+  );
+}
+
+class SearchResultsTableSelect extends Container {
+  readonly #selectList: SelectList;
+  readonly #tui: TUI;
+
+  constructor(
+    title: string,
+    widths: SearchTableWidths,
+    items: SelectItem[],
+    tui: TUI,
+    theme: Theme,
+    done: (value: string | undefined) => void,
+  ) {
+    super();
+    this.#tui = tui;
+    this.addChild(new Text(theme.fg("accent", theme.bold(title))));
+    this.addChild(new Spacer(1));
+    this.addChild(
+      new Text(
+        theme.fg(
+          "muted",
+          `  ${formatSearchTableCells("Package", "Version", "Publisher", widths)}`,
+        ),
+      ),
+    );
+    this.#selectList = new SelectList(
+      items,
+      Math.min(12, items.length),
+      {
+        selectedPrefix: (text) => theme.fg("accent", text),
+        selectedText: (text) => theme.fg("accent", text),
+        description: (text) => theme.fg("muted", text),
+        scrollInfo: (text) => theme.fg("dim", text),
+        noMatch: (text) => theme.fg("warning", text),
+      },
+      { maxPrimaryColumnWidth: 90 },
+    );
+    this.#selectList.onSelect = (item) => done(item.value);
+    this.#selectList.onCancel = () => done(undefined);
+    this.addChild(this.#selectList);
+    this.addChild(new Spacer(1));
+    this.addChild(new Text(theme.fg("dim", "enter select · esc cancel")));
+  }
+
+  handleInput(data: string): void {
+    this.#selectList.handleInput(data);
+    this.#tui.requestRender();
+  }
+}
+
 function formatSearchDetails(
   pkg: import("./core").NpmPackageSummary,
   index?: number,
@@ -571,15 +667,38 @@ async function searchCommand(
       return;
     }
     const visible = results.slice(0, 20);
-    const labels = visible.map(
-      (pkg) =>
-        `${pkg.name}${pkg.version ? `@${pkg.version}` : ""}${pkg.description ? ` - ${compact(pkg.description, 64)}` : ""}`,
-    );
-    const selected = await ctx.ui.select(
-      `npm Pi packages matching "${query}"`,
-      labels,
-    );
-    const index = selected ? labels.indexOf(selected) : -1;
+    const widths = {
+      name: Math.min(44, Math.max(...visible.map((pkg) => pkg.name.length), 7)),
+      version: Math.min(
+        12,
+        Math.max(...visible.map((pkg) => (pkg.version ?? "-").length), 7),
+      ),
+      publisher: Math.min(
+        24,
+        Math.max(...visible.map((pkg) => (pkg.publisher ?? "-").length), 9),
+      ),
+    };
+    const title = `npm Pi packages matching "${query}"`;
+    const items = visible.map((pkg, index) => ({
+      value: String(index),
+      label: formatSearchTableRow(pkg, widths),
+    }));
+    let index = -1;
+    if (ctx.mode === "tui") {
+      const selected = await ctx.ui.custom<string | undefined>(
+        (tui, theme, _keys, done) =>
+          new SearchResultsTableSelect(title, widths, items, tui, theme, done),
+      );
+      index = selected === undefined ? -1 : Number.parseInt(selected, 10);
+    } else {
+      const selected = await ctx.ui.select(
+        `${title} — package / version / publisher`,
+        items.map((item) => item.label),
+      );
+      index = selected
+        ? items.findIndex((item) => item.label === selected)
+        : -1;
+    }
     const pkg = index >= 0 ? visible[index] : undefined;
     if (!pkg) return;
     notify(ctx, formatSearchDetails(pkg), "info");
