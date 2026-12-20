@@ -13,6 +13,7 @@ import {
 } from "../src/approvals";
 import {
   NpmDiscoveryProvider,
+  npmPiPackageSearchText,
   type CommandRunner,
   inspectTarballEntries,
   parsePackageSource,
@@ -130,6 +131,21 @@ describe("npm discovery", () => {
       repository: "https://github.com/example/pi-demo",
     });
   });
+});
+
+it("always constrains discovery to Pi packages and removes keyword overrides", () => {
+  expect(npmPiPackageSearchText("react forms")).toBe(
+    "keywords:pi-package react forms",
+  );
+  expect(npmPiPackageSearchText("keywords:pi-package react")).toBe(
+    "keywords:pi-package react",
+  );
+  expect(npmPiPackageSearchText("-keywords:pi-package react")).toBe(
+    "keywords:pi-package react",
+  );
+  expect(npmPiPackageSearchText("keywords:other react")).toBe(
+    "keywords:pi-package react",
+  );
 });
 
 describe("npm version resolution", () => {

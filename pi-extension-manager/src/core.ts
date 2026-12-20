@@ -231,16 +231,20 @@ async function fetchJson<T>(url: string, fetcher: FetchLike): Promise<T> {
   return (await response.json()) as T;
 }
 
+export function npmPiPackageSearchText(query: string): string {
+  const terms = query
+    .split(/\s+/)
+    .filter((term) => term && !/^-?keywords:/i.test(term));
+  return ["keywords:pi-package", ...terms].join(" ");
+}
+
 export class NpmDiscoveryProvider {
   readonly kind = "npm";
   constructor(private readonly fetcher: FetchLike = fetch) {}
 
   async search(query: string, limit = 50): Promise<NpmPackageSummary[]> {
-    const text = query.includes("keywords:pi-package")
-      ? query
-      : `keywords:pi-package ${query}`.trim();
     const params = new URLSearchParams({
-      text,
+      text: npmPiPackageSearchText(query),
       size: String(Math.min(250, limit)),
     });
     const data = await fetchJson<{
