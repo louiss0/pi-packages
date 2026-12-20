@@ -220,62 +220,67 @@ async function callTool(
 it.each([
   ["codemode", "allowed_echo"],
   ["codemode", "mcp__fixture__allowed"],
-])("enforces a child's concrete capabilities %s / %s before and after registry refresh", async (...tools) => {
-  const directory = await mkdtemp(join(tmpdir(), "pi-child-capabilities-"));
-  let child: Awaited<ReturnType<typeof createSubagentSession>> | undefined;
-  try {
-    const fixture = await childFixture(directory);
-    child = await fixture.create(tools);
-    const allowedName = tools[1];
-    for (const refreshed of [false, true]) {
-      if (refreshed) fixture.refresh();
-      const direct = await callTool(child.session, allowedName);
-      expect(direct.isError).toBe(false);
-      expect(direct.content).toEqual([
-        { type: "text", text: `executed:${allowedName}` },
-      ]);
-      // Positive control: QuickJS really calls the allowed SDK tool.
-      const allowed = await callTool(child.session, "codemode", {
-        code: `return await tools.${allowedName}({});`,
-      });
-      expect(allowed.isError).toBe(false);
-      expect(allowed.content).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            text: expect.stringContaining(`executed:${allowedName}`),
-          }),
-        ]),
-      );
-
-      for (const tool of [
-        "mcp__fixture__secret",
-        "mcp__fixture__deferred",
-        "read_mcp_resource",
-        "mcp__fixture__late",
-      ]) {
-        const deniedDirect = await callTool(child.session, tool);
-        expect(deniedDirect.isError, `${tool} must not execute directly`).toBe(
-          true,
-        );
-        const deniedNested = await callTool(child.session, "codemode", {
-          code: `return await tools.${tool}({});`,
+])(
+  "enforces a child's concrete capabilities %s / %s before and after registry refresh",
+  async (...tools) => {
+    const directory = await mkdtemp(join(tmpdir(), "pi-child-capabilities-"));
+    let child: Awaited<ReturnType<typeof createSubagentSession>> | undefined;
+    try {
+      const fixture = await childFixture(directory);
+      child = await fixture.create(tools);
+      const allowedName = tools[1];
+      for (const refreshed of [false, true]) {
+        if (refreshed) fixture.refresh();
+        const direct = await callTool(child.session, allowedName);
+        expect(direct.isError).toBe(false);
+        expect(direct.content).toEqual([
+          { type: "text", text: `executed:${allowedName}` },
+        ]);
+        // Positive control: QuickJS really calls the allowed SDK tool.
+        const allowed = await callTool(child.session, "codemode", {
+          code: `return await tools.${allowedName}({});`,
         });
-        expect(
-          deniedNested.isError,
-          `${tool} must not execute via codemode`,
-        ).toBe(true);
-        expect(
-          fixture.executions.get(tool),
-          `${tool} body must never run`,
-        ).toBeUndefined();
+        expect(allowed.isError).toBe(false);
+        expect(allowed.content).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              text: expect.stringContaining(`executed:${allowedName}`),
+            }),
+          ]),
+        );
+
+        for (const tool of [
+          "mcp__fixture__secret",
+          "mcp__fixture__deferred",
+          "read_mcp_resource",
+          "mcp__fixture__late",
+        ]) {
+          const deniedDirect = await callTool(child.session, tool);
+          expect(
+            deniedDirect.isError,
+            `${tool} must not execute directly`,
+          ).toBe(true);
+          const deniedNested = await callTool(child.session, "codemode", {
+            code: `return await tools.${tool}({});`,
+          });
+          expect(
+            deniedNested.isError,
+            `${tool} must not execute via codemode`,
+          ).toBe(true);
+          expect(
+            fixture.executions.get(tool),
+            `${tool} body must never run`,
+          ).toBeUndefined();
+        }
+        expect(child.session.getCallableToolNames()).toEqual([allowedName]);
       }
-      expect(child.session.getCallableToolNames()).toEqual([allowedName]);
+    } finally {
+      await child?.dispose();
+      await rm(directory, { recursive: true, force: true });
     }
-  } finally {
-    await child?.dispose();
-    await rm(directory, { recursive: true, force: true });
-  }
-}, 30_000);
+  },
+  30_000,
+);
 
 it("does not publish a service or register management tools while loading a real child", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pi-child-privacy-"));
@@ -298,25 +303,24 @@ it("does not publish a service or register management tools while loading a real
   }
 }, 90_000);
 
-it.each([
-  "*",
-  "+codemode",
-  "-write",
-  "mcp__fixture__*",
-])("rejects unresolved SDK tool selection syntax %s instead of broadening capabilities", async (selection) => {
-  const directory = await mkdtemp(join(tmpdir(), "pi-child-selection-"));
-  let child: Awaited<ReturnType<typeof createSubagentSession>> | undefined;
-  try {
-    const fixture = await childFixture(directory);
-    let outcome = "accepted unsafe selection";
+it.each(["*", "+codemode", "-write", "mcp__fixture__*"])(
+  "rejects unresolved SDK tool selection syntax %s instead of broadening capabilities",
+  async (selection) => {
+    const directory = await mkdtemp(join(tmpdir(), "pi-child-selection-"));
+    let child: Awaited<ReturnType<typeof createSubagentSession>> | undefined;
     try {
-      child = await fixture.create([selection]);
-    } catch (error) {
-      outcome = error instanceof Error ? error.message : String(error);
+      const fixture = await childFixture(directory);
+      let outcome = "accepted unsafe selection";
+      try {
+        child = await fixture.create([selection]);
+      } catch (error) {
+        outcome = error instanceof Error ? error.message : String(error);
+      }
+      expect(outcome).toContain("concrete tool names");
+    } finally {
+      await child?.dispose();
+      await rm(directory, { recursive: true, force: true });
     }
-    expect(outcome).toContain("concrete tool names");
-  } finally {
-    await child?.dispose();
-    await rm(directory, { recursive: true, force: true });
-  }
-}, 30_000);
+  },
+  30_000,
+);

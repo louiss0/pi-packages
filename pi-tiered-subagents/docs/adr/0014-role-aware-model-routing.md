@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-10-27
 ---
@@ -28,13 +29,13 @@ removed from supported automatic routing. Every size-group tier declares S, M,
 or L; every planner/worker tier declares planner or worker. These are validated
 profile data, not runtime classifiers over model names.
 
-| Role | Size target | Planner/worker target |
-| --- | --- | --- |
-| worker | One size below parent, clamped at S | worker |
-| researcher | S | worker |
-| debug | M | worker |
-| reviewer | Equal: parent's own size and rung | planner |
-| explore | S | worker |
+| Role       | Size target                         | Planner/worker target |
+| ---------- | ----------------------------------- | --------------------- |
+| worker     | One size below parent, clamped at S | worker                |
+| researcher | S                                   | worker                |
+| debug      | M                                   | worker                |
+| reviewer   | Equal: parent's own size and rung   | planner               |
+| explore    | S                                   | worker                |
 
 Other identifiers use worker behavior. The table ships as fixed policy, not an
 operator-configurable role mapping. Size assignments are Qwen max/plus/flash =

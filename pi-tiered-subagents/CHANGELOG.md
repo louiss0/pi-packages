@@ -79,8 +79,8 @@ This was a version bump only for pi-tiered-subagents to align it with other proj
 - **pi-tiered-subagents:** complete lifecycle and API modernization ([29ad856](https://github.com/louiss0/pi-packages/commit/29ad856))
 - **pi-tiered-subagents:** story 101 — exhaustive discriminated union handling via assertNever sentinel ([4711935](https://github.com/louiss0/pi-packages/commit/4711935))
 - **sdk-adapter:** localize SDK model/reasoning details (story 41) ([989eec9](https://github.com/louiss0/pi-packages/commit/989eec9))
-- ⚠️  **pi-tiered-subagents:** complete story 16 single capture + story 85 session-ended ([3f476a0](https://github.com/louiss0/pi-packages/commit/3f476a0))
-- ⚠️  **pi-tiered-subagents:** asynchronous launch acceptance with launch/run ([75417e8](https://github.com/louiss0/pi-packages/commit/75417e8))
+- ⚠️ **pi-tiered-subagents:** complete story 16 single capture + story 85 session-ended ([3f476a0](https://github.com/louiss0/pi-packages/commit/3f476a0))
+- ⚠️ **pi-tiered-subagents:** asynchronous launch acceptance with launch/run ([75417e8](https://github.com/louiss0/pi-packages/commit/75417e8))
 - **pi-tiered-subagents:** capture exact child tool capabilities ([e57b79a](https://github.com/louiss0/pi-packages/commit/e57b79a))
 - **pi-tiered-subagents:** own prepared model decisions ([11e2147](https://github.com/louiss0/pi-packages/commit/11e2147))
 - **pi-tiered-subagents:** capture the parent's model as an owned identity ([ab5727b](https://github.com/louiss0/pi-packages/commit/ab5727b))
@@ -88,8 +88,8 @@ This was a version bump only for pi-tiered-subagents to align it with other proj
 - **pi-tiered-subagents:** route both launch doors through one preparation authority ([20f8cc3](https://github.com/louiss0/pi-packages/commit/20f8cc3))
 - **pi-tiered-subagents:** tie every launch to the session that asked ([3a0066e](https://github.com/louiss0/pi-packages/commit/3a0066e))
 - **pi-tiered-subagents:** resolve the turn budget once, as a closed policy ([482c103](https://github.com/louiss0/pi-packages/commit/482c103))
-- ⚠️  **pi-tiered-subagents:** one concurrency cap for every run ([e7cb410](https://github.com/louiss0/pi-packages/commit/e7cb410))
-- ⚠️  **pi-tiered-subagents:** remove extension-owned project-trust gating ([8a90d0e](https://github.com/louiss0/pi-packages/commit/8a90d0e))
+- ⚠️ **pi-tiered-subagents:** one concurrency cap for every run ([e7cb410](https://github.com/louiss0/pi-packages/commit/e7cb410))
+- ⚠️ **pi-tiered-subagents:** remove extension-owned project-trust gating ([8a90d0e](https://github.com/louiss0/pi-packages/commit/8a90d0e))
 - **pi-tiered-subagents:** carry the resolved launch decision onto records ([eb00f42](https://github.com/louiss0/pi-packages/commit/eb00f42))
 - **pi-tiered-subagents:** resolve both spawn doors through one resolver ([1546f27](https://github.com/louiss0/pi-packages/commit/1546f27))
 - **pi-tiered-subagents:** do not inherit the harness's own text ([44674e7](https://github.com/louiss0/pi-packages/commit/44674e7))
@@ -118,13 +118,13 @@ This was a version bump only for pi-tiered-subagents to align it with other proj
 
 ### ⚠️  Breaking Changes
 
-- **pi-tiered-subagents:** complete story 16 single capture + story 85 session-ended  ([3f476a0](https://github.com/louiss0/pi-packages/commit/3f476a0))
-- **pi-tiered-subagents:** asynchronous launch acceptance with launch/run  ([75417e8](https://github.com/louiss0/pi-packages/commit/75417e8))
+- **pi-tiered-subagents:** complete story 16 single capture + story 85 session-ended ([3f476a0](https://github.com/louiss0/pi-packages/commit/3f476a0))
+- **pi-tiered-subagents:** asynchronous launch acceptance with launch/run ([75417e8](https://github.com/louiss0/pi-packages/commit/75417e8))
   SubagentsService.spawn and SpawnOptions.foreground are
   removed with no compatibility alias. Callers must await launch/run and
   branch on the discriminated result.
-- **pi-tiered-subagents:** one concurrency cap for every run  ([e7cb410](https://github.com/louiss0/pi-packages/commit/e7cb410))
-- **pi-tiered-subagents:** remove extension-owned project-trust gating  ([8a90d0e](https://github.com/louiss0/pi-packages/commit/8a90d0e))
+- **pi-tiered-subagents:** one concurrency cap for every run ([e7cb410](https://github.com/louiss0/pi-packages/commit/e7cb410))
+- **pi-tiered-subagents:** remove extension-owned project-trust gating ([8a90d0e](https://github.com/louiss0/pi-packages/commit/8a90d0e))
 
 ### ❤️ Thank You
 

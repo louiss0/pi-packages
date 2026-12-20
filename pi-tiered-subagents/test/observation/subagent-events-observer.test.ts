@@ -220,20 +220,20 @@ describe("SubagentEventsObserver", () => {
         );
       });
 
-      it.each([
-        "stopped",
-        "aborted",
-      ] as const)("emits subagents:resumed for a resume that ended %s", (status) => {
-        const { observer, emit } = makeObserver();
-        const record = createTestSubagent({ status });
+      it.each(["stopped", "aborted"] as const)(
+        "emits subagents:resumed for a resume that ended %s",
+        (status) => {
+          const { observer, emit } = makeObserver();
+          const record = createTestSubagent({ status });
 
-        observer.onSubagentRunFinished(record, "resume");
+          observer.onSubagentRunFinished(record, "resume");
 
-        expect(emit).toHaveBeenCalledExactlyOnceWith(
-          "subagents:resumed",
-          buildEventData(record),
-        );
-      });
+          expect(emit).toHaveBeenCalledExactlyOnceWith(
+            "subagents:resumed",
+            buildEventData(record),
+          );
+        },
+      );
 
       it("appends subagents:record with the persisted fields", () => {
         const { observer, appendEntry } = makeObserver();

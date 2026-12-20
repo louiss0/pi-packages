@@ -339,13 +339,13 @@ No new launch authority or reroute-after-acceptance path is introduced.
 Automatic routing uses the resolved agent identifier and the family profile's
 required `group`:
 
-| Agent | Size group (`gpt`, `claude`, `gemini`, `qwen`) | Planner/worker group (`minimax`, `glm`, `hy`, `mimo`, `deepseek`) |
-| --- | --- | --- |
-| `worker` (general-purpose work) | One size below the parent, clamped at S | worker |
-| `researcher` | S | worker |
-| `debug` | M | worker |
-| `reviewer` | Equal: the parent's own size | planner |
-| `explore` | S | worker |
+| Agent                           | Size group (`gpt`, `claude`, `gemini`, `qwen`) | Planner/worker group (`minimax`, `glm`, `hy`, `mimo`, `deepseek`) |
+| ------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------- |
+| `worker` (general-purpose work) | One size below the parent, clamped at S        | worker                                                            |
+| `researcher`                    | S                                              | worker                                                            |
+| `debug`                         | M                                              | worker                                                            |
+| `reviewer`                      | Equal: the parent's own size                   | planner                                                           |
+| `explore`                       | S                                              | worker                                                            |
 
 Custom identifiers use worker behavior; this does not add a sixth shipped role.
 The mapping is shipped policy, not operator-configurable settings.
@@ -370,6 +370,7 @@ session's runnable models can win. Dated or specialized IDs are not fuzzy
 substitutes for the constructed identity; an explicit pin still resolves exactly.
 
 Provider selection is deterministic for each exact candidate ID:
+
 1. Prefer the parent's provider if runnable there.
 2. Otherwise accept a unique matching provider.
 3. Multiple other matching providers make the rung ambiguous/unusable. Continue
@@ -427,19 +428,19 @@ flowchart TB
     ENFORCE --> RESUME[Resume: same policy, fresh counter]
 ```
 
-| Setting or input | When read | Changes after acceptance |
-| --- | --- | --- |
-| Selected definition and instructions | Preparation catalog selection | Future requests only |
-| Parent identity/model/effort/tools/conversation | Invocation capture | Future requests only |
-| Resolved model/reasoning and profile-derived decisions | Preparation over captured inputs | Never reroute accepted work |
-| Turn ceiling and wrap-up allowance | Preparation | Future requests only |
-| Mid-run-update protocol-tool availability | Invocation/preparation capture | Future launches only |
-| Prompt-inheritance policy | Invocation capture | Future launches only |
-| Excluded extension-package list | Invocation capture | Future launches only |
-| Concurrency cap | Admission/recheck | Applies to queued/new admissions; no implicit killing of active work |
-| Abort-all-on-parent-interrupt | At interrupt | Current policy applies |
-| Retention windows | Retention evaluation | Current policy applies |
-| Session generation/lifetime | Invocation, commit, and execution ownership | Ended owner cannot accept or keep work |
+| Setting or input                                       | When read                                   | Changes after acceptance                                             |
+| ------------------------------------------------------ | ------------------------------------------- | -------------------------------------------------------------------- |
+| Selected definition and instructions                   | Preparation catalog selection               | Future requests only                                                 |
+| Parent identity/model/effort/tools/conversation        | Invocation capture                          | Future requests only                                                 |
+| Resolved model/reasoning and profile-derived decisions | Preparation over captured inputs            | Never reroute accepted work                                          |
+| Turn ceiling and wrap-up allowance                     | Preparation                                 | Future requests only                                                 |
+| Mid-run-update protocol-tool availability              | Invocation/preparation capture              | Future launches only                                                 |
+| Prompt-inheritance policy                              | Invocation capture                          | Future launches only                                                 |
+| Excluded extension-package list                        | Invocation capture                          | Future launches only                                                 |
+| Concurrency cap                                        | Admission/recheck                           | Applies to queued/new admissions; no implicit killing of active work |
+| Abort-all-on-parent-interrupt                          | At interrupt                                | Current policy applies                                               |
+| Retention windows                                      | Retention evaluation                        | Current policy applies                                               |
+| Session generation/lifetime                            | Invocation, commit, and execution ownership | Ended owner cannot accept or keep work                               |
 
 - These are two read contracts over the same settings module, not two backends. A synchronous third-party storage contract may remain synchronous inside its adapter; do not invent asynchronous wrappers that pretend its I/O became nonblocking.
 
@@ -463,13 +464,13 @@ flowchart TB
 - Keep the workspace-gate registry at the scope needed to coordinate session-owned managers for the same originating working directory. A new manager must not accidentally create a conflicting writer slot while the old owner is cleaning up.
 - A resumed run uses its captured capabilities and the established workspace rule. Workspace provision remains separate from execution and does not become an isolation guarantee.
 
-| Operation | Caller signal before acceptance | Caller signal after acceptance | Timeout/observation behavior |
-| --- | --- | --- | --- |
-| `launch` | Cancel preparation; reject without a child record | Detached; use explicit cancellation by ID | Acceptance does not wait for capacity/completion |
-| `run` | Cancel preparation | Stop that queued/running execution | Settles with the appropriate run outcome after cleanup semantics |
-| `wait` | Not a new launch | Stop this observation only | Timeout stops waiting, never the child |
-| Explicit cancel by ID | Acts only on an accepted child | Stop queued/running execution | Keep the stopped record under normal retention rules |
-| Parent-session replacement/shutdown | Invalidate preparation generation | Stop owned children | Suppress stale delivery and await cleanup |
+| Operation                           | Caller signal before acceptance                   | Caller signal after acceptance            | Timeout/observation behavior                                     |
+| ----------------------------------- | ------------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------- |
+| `launch`                            | Cancel preparation; reject without a child record | Detached; use explicit cancellation by ID | Acceptance does not wait for capacity/completion                 |
+| `run`                               | Cancel preparation                                | Stop that queued/running execution        | Settles with the appropriate run outcome after cleanup semantics |
+| `wait`                              | Not a new launch                                  | Stop this observation only                | Timeout stops waiting, never the child                           |
+| Explicit cancel by ID               | Acts only on an accepted child                    | Stop queued/running execution             | Keep the stopped record under normal retention rules             |
+| Parent-session replacement/shutdown | Invalidate preparation generation                 | Stop owned children                       | Suppress stale delivery and await cleanup                        |
 
 ```mermaid
 flowchart LR
@@ -547,20 +548,20 @@ flowchart LR
 
 Modernization is normative where it strengthens these seams. It is not permission for an unrelated whole-workspace syntax rewrite. The following table distinguishes requirements from opportunistic mechanisms.
 
-| Feature | Required use in this work | Why it earns its place | Verification |
-| --- | --- | --- | --- |
-| Discriminated unions | Launch acceptance/rejection, selection diagnostics, final limited/unlimited policy, and other meaningful closed outcomes | Excludes contradictory combinations and supports narrowing | Compile-time and behavior coverage for each variant |
-| Control-flow narrowing and exhaustive handling | Closed semantic alternatives that consumers must fully handle | New variants cannot silently inherit a default-success path | Exhaustive switch/never check or complete typed dispatch table |
-| `satisfies` | Fixed strategy/profile registries, outcome maps, and typed fixtures where literal inference matters | Validates shape without replacing useful inferred types | Incorrect keys/values fail typecheck |
-| `as const` with `satisfies` where appropriate | Fixed literal vocabularies/tables that genuinely need narrow readonly literal inference | Keeps identifiers/discriminants precise | No assertion used to bypass incompatibility |
-| `readonly` properties and collections | Wholly read-only data records use `Readonly`; read-only collections use `ReadonlyArray`, while `ReadonlyMap`/`ReadonlySet` keep their collection-specific protection | Communicates immutable use and blocks accidental writes without repeating field modifiers | Mutation-isolation and compile-time contract tests prove copy behavior and protected fields |
-| `unknown` plus runtime validation | Frontmatter, persisted records, JSON settings, and other untrusted-shaped data | Static types cannot validate input bytes | Malformed input produces typed diagnostics at entry |
-| Behavioral collaborator interfaces | ChildSession, manager/IO/ports, renderer surfaces, and other collaborators with behavior | Fakes and real adapters cross the same seam without class casts | Production and test adapters typecheck against the contract |
-| `Record`/mapped types and ordinary utility types | Complete maps over finite owned vocabularies and deliberate narrow views | Localizes completeness checks without inventing a type framework | Missing required map members fail typecheck |
-| `noUncheckedIndexedAccess` | Enable for the runtime and internal UI module, staged as needed | Catalog, ladder, array, and queue reads can be absent | Real handling of absence, not added non-null assertions |
-| `exactOptionalPropertyTypes` | Enable throughout the project, staged as needed | Omitted differs from explicitly supplied undefined | Fixtures and builders preserve absent/cleared/empty distinctions |
-| Strict typing and unknown catch values | Retain strict mode and strengthen refactored code | Expected rejection differs from arbitrary thrown values | No broad any/unknown-to-concrete escape in core contracts |
-| Type-only imports and named exports | Refactored modules, except framework-required default exports such as the Pi factory | Makes dependency direction and public names explicit | Lint/typecheck; no new namespace-based extension framework |
+| Feature                                          | Required use in this work                                                                                                                                            | Why it earns its place                                                                    | Verification                                                                                |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Discriminated unions                             | Launch acceptance/rejection, selection diagnostics, final limited/unlimited policy, and other meaningful closed outcomes                                             | Excludes contradictory combinations and supports narrowing                                | Compile-time and behavior coverage for each variant                                         |
+| Control-flow narrowing and exhaustive handling   | Closed semantic alternatives that consumers must fully handle                                                                                                        | New variants cannot silently inherit a default-success path                               | Exhaustive switch/never check or complete typed dispatch table                              |
+| `satisfies`                                      | Fixed strategy/profile registries, outcome maps, and typed fixtures where literal inference matters                                                                  | Validates shape without replacing useful inferred types                                   | Incorrect keys/values fail typecheck                                                        |
+| `as const` with `satisfies` where appropriate    | Fixed literal vocabularies/tables that genuinely need narrow readonly literal inference                                                                              | Keeps identifiers/discriminants precise                                                   | No assertion used to bypass incompatibility                                                 |
+| `readonly` properties and collections            | Wholly read-only data records use `Readonly`; read-only collections use `ReadonlyArray`, while `ReadonlyMap`/`ReadonlySet` keep their collection-specific protection | Communicates immutable use and blocks accidental writes without repeating field modifiers | Mutation-isolation and compile-time contract tests prove copy behavior and protected fields |
+| `unknown` plus runtime validation                | Frontmatter, persisted records, JSON settings, and other untrusted-shaped data                                                                                       | Static types cannot validate input bytes                                                  | Malformed input produces typed diagnostics at entry                                         |
+| Behavioral collaborator interfaces               | ChildSession, manager/IO/ports, renderer surfaces, and other collaborators with behavior                                                                             | Fakes and real adapters cross the same seam without class casts                           | Production and test adapters typecheck against the contract                                 |
+| `Record`/mapped types and ordinary utility types | Complete maps over finite owned vocabularies and deliberate narrow views                                                                                             | Localizes completeness checks without inventing a type framework                          | Missing required map members fail typecheck                                                 |
+| `noUncheckedIndexedAccess`                       | Enable for the runtime and internal UI module, staged as needed                                                                                                      | Catalog, ladder, array, and queue reads can be absent                                     | Real handling of absence, not added non-null assertions                                     |
+| `exactOptionalPropertyTypes`                     | Enable throughout the project, staged as needed                                                                                                                      | Omitted differs from explicitly supplied undefined                                        | Fixtures and builders preserve absent/cleared/empty distinctions                            |
+| Strict typing and unknown catch values           | Retain strict mode and strengthen refactored code                                                                                                                    | Expected rejection differs from arbitrary thrown values                                   | No broad any/unknown-to-concrete escape in core contracts                                   |
+| Type-only imports and named exports              | Refactored modules, except framework-required default exports such as the Pi factory                                                                                 | Makes dependency direction and public names explicit                                      | Lint/typecheck; no new namespace-based extension framework                                  |
 
 - Declare data-only object shapes as type aliases and behavioral collaborator contracts as interfaces. Retain classes and their ownership responsibilities. Use `Readonly` for wholly read-only data records and `ReadonlyArray` for read-only arrays; preserve selective property modifiers, class-field modifiers, `ReadonlyMap`, and `ReadonlySet`. Preserve exact optional-property semantics and custom patch/defined-field utilities, and do not introduce artificial projections solely to eliminate repeated fields. Allow inference when it remains accurate; do not annotate every local variable.
 - Prefer `as const satisfies` to a plain const assertion when checking a fixed table against a contract. Do not force const assertions onto dynamic data or use assertions as validation.
@@ -588,13 +589,13 @@ flowchart TB
 
 #### Visual: omission is not clearing and neither is an invalid value
 
-| Layer input | Meaning | Required interpretation |
-| --- | --- | --- |
-| Key absent | Not specified | Inherit the lower layer |
-| Valid value | Explicit | Replace the lower layer |
-| Supported null | Cleared | Remove the inherited optional choice and use its automatic path |
-| Empty list | Empty | Keep an empty capability selection |
-| Invalid recognized value | Invalid | Diagnose; do not reinterpret as absence |
+| Layer input                               | Meaning                                        | Required interpretation                                                           |
+| ----------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------- |
+| Key absent                                | Not specified                                  | Inherit the lower layer                                                           |
+| Valid value                               | Explicit                                       | Replace the lower layer                                                           |
+| Supported null                            | Cleared                                        | Remove the inherited optional choice and use its automatic path                   |
+| Empty list                                | Empty                                          | Keep an empty capability selection                                                |
+| Invalid recognized value                  | Invalid                                        | Diagnose; do not reinterpret as absence                                           |
 | Explicit undefined in an internal builder | Not automatically an omitted optional property | Omit intentionally or model undefined explicitly where truly part of the contract |
 
 ```mermaid
@@ -625,21 +626,21 @@ The diagram is a requirement for compiler leverage, not a mandate for a particul
 
 ### 12. Standard and SDK APIs: mandatory versus conditional adoption
 
-| API or facility | Decision | Where/how it applies | What it must not imply |
-| --- | --- | --- | --- |
-| Promise-based filesystem APIs | **Required for new I/O seams** | Definition loading and transcript reading use asynchronous adapters; pure parsing stays synchronous | Merely declaring async does not make synchronous third-party storage nonblocking |
-| `Promise.withResolvers()` | **Use where a deferred promise is actually needed** | Queue entries and controllable async tests; retain existing clear usage instead of hand-rolled external-resolver boilerplate | No requirement to turn ordinary returned promises into deferred objects |
-| `AbortController` / `AbortSignal` | **Required ownership mechanism** | Implement the agreed preparation, execution, observation, and session-lifetime contracts | An abort signal does not force a collaborator to stop unless it observes it |
-| `AbortSignal.any()` | **Conditional, preferred over equivalent manual composition when safe** | Combine signals that genuinely govern the same operation, preserving abort reasons and listener lifetime | Never combine the detached launch preparation signal into accepted background execution |
-| `AbortSignal.timeout()` | **Conditional for cooperative operations** | Apply a deadline only when the operation observes the signal and semantics match | It is not a bound on an arbitrary hung promise or a replacement for mandatory shutdown progress |
-| `Promise.race` with explicit cleanup | **Retain when a non-cooperative await must be bounded** | Bounded child shutdown/observation as required; always release timers and handle late rejection | Winning a race does not cancel the losing operation |
-| `using` / `await using`, dispose symbols | **Conditional, not a blanket requirement** | Lexically owned temporary resources/subscriptions only after end-to-end loader/runtime verification | Session-owned resources must not be disposed when a factory/helper returns |
-| `DisposableStack` / `AsyncDisposableStack` | **Conditional, same compatibility gate** | Multiple genuinely scope-owned cleanup actions if clearer than existing finally logic | No runtime-wide polyfill or new dependency without a demonstrated need |
-| Pi `defineTool` and TypeBox schemas | **Required for refactored tool-definition adapters where applicable** | Preserve inference and validate model-facing input without duplicating schemas by hand | Do not use an SDK helper as a reason to put host access in handlers |
-| Tool `outputSchema` and `structuredContent` | **Required for refactored tools that expose genuinely structured data** | Schema-matching accepted/rejected/status/result data alongside model-facing content and rendering details | Not every human message needs a schema; text, details, and structured output must not disagree |
-| Public SDK model/reasoning APIs | **Required integration source of truth** | Capture availability/support and preserve Pi-compatible thinking behavior in adapters | Do not independently invent credentials, fallback identities, or reasoning support |
-| SDK tool allowlist and `excludeTools` | **Required existing protections** | Apply the prepared exact capability names and recursion exclusions through SDK mechanisms that survive registry rebuilds | A one-time active-tool filter is not equivalent to a persistent denylist |
-| Public SDK session/provider lifecycle operations | **Required where supported by the installed SDK** | Construct/bind/replay/dispose through tested adapters using the SDK's actual contracts | Do not replace concrete behavior with a mock and call compatibility verified |
+| API or facility                                  | Decision                                                                | Where/how it applies                                                                                                         | What it must not imply                                                                          |
+| ------------------------------------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Promise-based filesystem APIs                    | **Required for new I/O seams**                                          | Definition loading and transcript reading use asynchronous adapters; pure parsing stays synchronous                          | Merely declaring async does not make synchronous third-party storage nonblocking                |
+| `Promise.withResolvers()`                        | **Use where a deferred promise is actually needed**                     | Queue entries and controllable async tests; retain existing clear usage instead of hand-rolled external-resolver boilerplate | No requirement to turn ordinary returned promises into deferred objects                         |
+| `AbortController` / `AbortSignal`                | **Required ownership mechanism**                                        | Implement the agreed preparation, execution, observation, and session-lifetime contracts                                     | An abort signal does not force a collaborator to stop unless it observes it                     |
+| `AbortSignal.any()`                              | **Conditional, preferred over equivalent manual composition when safe** | Combine signals that genuinely govern the same operation, preserving abort reasons and listener lifetime                     | Never combine the detached launch preparation signal into accepted background execution         |
+| `AbortSignal.timeout()`                          | **Conditional for cooperative operations**                              | Apply a deadline only when the operation observes the signal and semantics match                                             | It is not a bound on an arbitrary hung promise or a replacement for mandatory shutdown progress |
+| `Promise.race` with explicit cleanup             | **Retain when a non-cooperative await must be bounded**                 | Bounded child shutdown/observation as required; always release timers and handle late rejection                              | Winning a race does not cancel the losing operation                                             |
+| `using` / `await using`, dispose symbols         | **Conditional, not a blanket requirement**                              | Lexically owned temporary resources/subscriptions only after end-to-end loader/runtime verification                          | Session-owned resources must not be disposed when a factory/helper returns                      |
+| `DisposableStack` / `AsyncDisposableStack`       | **Conditional, same compatibility gate**                                | Multiple genuinely scope-owned cleanup actions if clearer than existing finally logic                                        | No runtime-wide polyfill or new dependency without a demonstrated need                          |
+| Pi `defineTool` and TypeBox schemas              | **Required for refactored tool-definition adapters where applicable**   | Preserve inference and validate model-facing input without duplicating schemas by hand                                       | Do not use an SDK helper as a reason to put host access in handlers                             |
+| Tool `outputSchema` and `structuredContent`      | **Required for refactored tools that expose genuinely structured data** | Schema-matching accepted/rejected/status/result data alongside model-facing content and rendering details                    | Not every human message needs a schema; text, details, and structured output must not disagree  |
+| Public SDK model/reasoning APIs                  | **Required integration source of truth**                                | Capture availability/support and preserve Pi-compatible thinking behavior in adapters                                        | Do not independently invent credentials, fallback identities, or reasoning support              |
+| SDK tool allowlist and `excludeTools`            | **Required existing protections**                                       | Apply the prepared exact capability names and recursion exclusions through SDK mechanisms that survive registry rebuilds     | A one-time active-tool filter is not equivalent to a persistent denylist                        |
+| Public SDK session/provider lifecycle operations | **Required where supported by the installed SDK**                       | Construct/bind/replay/dispose through tested adapters using the SDK's actual contracts                                       | Do not replace concrete behavior with a mock and call compatibility verified                    |
 
 - Expected launch rejection must be represented honestly in the tool adapter, not presented as a successful tool response containing an error sentence. Use the installed SDK's supported error/result mechanism and retain structured data where that mechanism supports it. Accepted execution failure remains a run outcome, not a retroactive pre-acceptance rejection.
 - Use source-shipping and actual Pi loading as compatibility constraints. The locally inspected environment is TypeScript 6.0.3, Node 24.18.0, and Pi 1.3.0; the installed Pi package declares Node >=22.19.0. Local availability on Node 24 alone is not sufficient evidence for raising the supported runtime baseline or adopting native syntax everywhere.

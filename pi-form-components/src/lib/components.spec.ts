@@ -301,29 +301,30 @@ describe("shared/components", () => {
     });
 
     describe("rendering choice styles", () => {
-      it.for(
-        itemChoiceStyle,
-      )("renders the unselected marker for %s", (style) => {
-        const multiSelect = new MultiSelect(
-          "iceCream",
-          {
-            title: "Ice cream",
-            items: [
-              { value: "strawberry", label: "Strawberry" },
-              { value: "vanilla", label: "Vanilla" },
-            ],
-            itemChoiceStyle: style,
-          },
-          createTui(),
-          createTheme(),
-          vi.fn(),
-        );
+      it.for(itemChoiceStyle)(
+        "renders the unselected marker for %s",
+        (style) => {
+          const multiSelect = new MultiSelect(
+            "iceCream",
+            {
+              title: "Ice cream",
+              items: [
+                { value: "strawberry", label: "Strawberry" },
+                { value: "vanilla", label: "Vanilla" },
+              ],
+              itemChoiceStyle: style,
+            },
+            createTui(),
+            createTheme(),
+            vi.fn(),
+          );
 
-        const lines = multiSelect.render(80).join("\n");
-        expect(lines).toContain(
-          `${multiSelect.itemChoiceStyleRecord[style].unselected} Vanilla`,
-        );
-      });
+          const lines = multiSelect.render(80).join("\n");
+          expect(lines).toContain(
+            `${multiSelect.itemChoiceStyleRecord[style].unselected} Vanilla`,
+          );
+        },
+      );
     });
   });
 

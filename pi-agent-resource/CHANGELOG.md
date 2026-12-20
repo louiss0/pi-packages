@@ -16,12 +16,12 @@
 
 ### 🚀 Features
 
-- ⚠️  **pi-agent-resource:** add pack-first skill invocation toggle ([ccf90da](https://github.com/louiss0/pi-packages/commit/ccf90da))
+- ⚠️ **pi-agent-resource:** add pack-first skill invocation toggle ([ccf90da](https://github.com/louiss0/pi-packages/commit/ccf90da))
 - **pi-agent-resource:** toggle skill model invocation ([3e0147c](https://github.com/louiss0/pi-packages/commit/3e0147c))
 
 ### ⚠️  Breaking Changes
 
-- **pi-agent-resource:** add pack-first skill invocation toggle  ([ccf90da](https://github.com/louiss0/pi-packages/commit/ccf90da))
+- **pi-agent-resource:** add pack-first skill invocation toggle ([ccf90da](https://github.com/louiss0/pi-packages/commit/ccf90da))
   new subcommand added to resource:pack:skill
   Closes pack-toggle-invocation
 
@@ -164,11 +164,11 @@
 
 ### 🚀 Features
 
-- ⚠️  **pi-form-components:** standardize form component APIs ([dbf21e2](https://github.com/louiss0/pi-packages/commit/dbf21e2))
+- ⚠️ **pi-form-components:** standardize form component APIs ([dbf21e2](https://github.com/louiss0/pi-packages/commit/dbf21e2))
 
 ### ⚠️  Breaking Changes
 
-- **pi-form-components:** standardize form component APIs  ([dbf21e2](https://github.com/louiss0/pi-packages/commit/dbf21e2))
+- **pi-form-components:** standardize form component APIs ([dbf21e2](https://github.com/louiss0/pi-packages/commit/dbf21e2))
 
 ### 🧱 Updated Dependencies
 
@@ -260,8 +260,8 @@
 
 - create general sub command utilities ([cf1a8b2](https://github.com/louiss0/pi-agent-resource/commit/cf1a8b2))
 - **components:** Add error handling to forms ([4d4fbeb](https://github.com/louiss0/pi-agent-resource/commit/4d4fbeb))
-- ⚠️  **extensions:** implement agent and prompt flows ([66c2a73](https://github.com/louiss0/pi-agent-resource/commit/66c2a73))
-- ⚠️  **extensions:** implement agent and prompt flows ([f15dce6](https://github.com/louiss0/pi-agent-resource/commit/f15dce6))
+- ⚠️ **extensions:** implement agent and prompt flows ([66c2a73](https://github.com/louiss0/pi-agent-resource/commit/66c2a73))
+- ⚠️ **extensions:** implement agent and prompt flows ([f15dce6](https://github.com/louiss0/pi-agent-resource/commit/f15dce6))
 - **resources:** use registered scope flags ([c1a54e5](https://github.com/louiss0/pi-agent-resource/commit/c1a54e5))
 - **runtime:** add memfs-backed development mode ([b6047f3](https://github.com/louiss0/pi-agent-resource/commit/b6047f3))
 - **shared-components:** add generic form component ([fad5232](https://github.com/louiss0/pi-agent-resource/commit/fad5232))
@@ -291,8 +291,8 @@
 
 ### ⚠️  Breaking Changes
 
-- **extensions:** implement agent and prompt flows  ([f15dce6](https://github.com/louiss0/pi-agent-resource/commit/f15dce6))
-- **extensions:** implement agent and prompt flows  ([66c2a73](https://github.com/louiss0/pi-agent-resource/commit/66c2a73))
+- **extensions:** implement agent and prompt flows ([f15dce6](https://github.com/louiss0/pi-agent-resource/commit/f15dce6))
+- **extensions:** implement agent and prompt flows ([66c2a73](https://github.com/louiss0/pi-agent-resource/commit/66c2a73))
 
 ### ❤️ Thank You
 

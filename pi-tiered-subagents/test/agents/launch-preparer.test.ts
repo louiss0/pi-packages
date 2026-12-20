@@ -65,16 +65,19 @@ describe("LaunchPreparer", () => {
       invalidDefinitions: { worker: ["invalid worker settings"] },
       errors: ["invalid worker settings"],
     },
-  ])("fails closed for legacy injected scope failures without diagnostics: %j", async (failure) => {
-    const outcome = await makePreparer({
-      global: { definitions: [], ...failure },
-      project: { definitions: [], errors: [] },
-    }).prepare(request());
-    expect(outcome).toMatchObject({
-      kind: "rejected",
-      reason: "configuration",
-    });
-  });
+  ])(
+    "fails closed for legacy injected scope failures without diagnostics: %j",
+    async (failure) => {
+      const outcome = await makePreparer({
+        global: { definitions: [], ...failure },
+        project: { definitions: [], errors: [] },
+      }).prepare(request());
+      expect(outcome).toMatchObject({
+        kind: "rejected",
+        reason: "configuration",
+      });
+    },
+  );
 
   it("preserves typed diagnostics when rejecting an invalid definition", async () => {
     const global = collectDefinitions([

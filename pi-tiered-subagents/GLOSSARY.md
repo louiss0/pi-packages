@@ -11,9 +11,9 @@ standing instructions, tool selection, and settings.
 
 A **definition file** is the Markdown document an operator writes to define or
 refine an agent: frontmatter for the settings, body for the instructions. A
-file is a *layer*, not a definition; the definition is what the layers produce.
+file is a _layer_, not a definition; the definition is what the layers produce.
 
-The term *agent definition* is used the same way in
+The term _agent definition_ is used the same way in
 [pi-agent-resource](../pi-agent-resource/GLOSSARY.md), where it names the
 Markdown document. Here it names the resolved record, and the file is always
 called a definition file.
@@ -34,12 +34,12 @@ layer refines an earlier one field by field.
 
 The four ways a layer can speak about a field, and the only ones:
 
-| A layer says | The field becomes |
-| --- | --- |
-| **not specified** (the key is absent) | what the layer below said |
-| **explicit** (a value) | that value |
-| **cleared** (`null`) | unset — for an optional setting, the automatic choice |
-| **empty** (an empty list) | an empty list, not "inherit" |
+| A layer says                          | The field becomes                                     |
+| ------------------------------------- | ----------------------------------------------------- |
+| **not specified** (the key is absent) | what the layer below said                             |
+| **explicit** (a value)                | that value                                            |
+| **cleared** (`null`)                  | unset — for an optional setting, the automatic choice |
+| **empty** (an empty list)             | an empty list, not "inherit"                          |
 
 Lists are never concatenated across layers, and a body is either inherited
 (empty) or replaced (non-empty).

@@ -106,10 +106,10 @@ This was a version bump only for pi-session-manager to align it with other proje
 
 ### 🚀 Features
 
-- ⚠️  **pi-session-manager:** implement auto-config generation ([0613594](https://github.com/louiss0/pi-packages/commit/0613594))
+- ⚠️ **pi-session-manager:** implement auto-config generation ([0613594](https://github.com/louiss0/pi-packages/commit/0613594))
 - **pi-session-manager:** implement persistent session configuration ([04e42a0](https://github.com/louiss0/pi-packages/commit/04e42a0))
 - **pi-session-manager:** implement session series deletion logic ([5712f3b](https://github.com/louiss0/pi-packages/commit/5712f3b))
-- ⚠️  **pi-session-manager:** refactor session cleaning logic ([b834b1b](https://github.com/louiss0/pi-packages/commit/b834b1b))
+- ⚠️ **pi-session-manager:** refactor session cleaning logic ([b834b1b](https://github.com/louiss0/pi-packages/commit/b834b1b))
 - **pi-session-manager:** implement session management commands ([cba8e90](https://github.com/louiss0/pi-packages/commit/cba8e90))
 - **pi-session-manager:** add valibot dependency ([b460670](https://github.com/louiss0/pi-packages/commit/b460670))
 
@@ -122,8 +122,8 @@ This was a version bump only for pi-session-manager to align it with other proje
 
 ### ⚠️  Breaking Changes
 
-- **pi-session-manager:** implement auto-config generation  ([0613594](https://github.com/louiss0/pi-packages/commit/0613594))
-- **pi-session-manager:** refactor session cleaning logic  ([b834b1b](https://github.com/louiss0/pi-packages/commit/b834b1b))
+- **pi-session-manager:** implement auto-config generation ([0613594](https://github.com/louiss0/pi-packages/commit/0613594))
+- **pi-session-manager:** refactor session cleaning logic ([b834b1b](https://github.com/louiss0/pi-packages/commit/b834b1b))
 
 ### ❤️ Thank You
 

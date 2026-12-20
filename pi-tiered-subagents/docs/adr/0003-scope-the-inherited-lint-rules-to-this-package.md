@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-10-22
 ---
@@ -18,8 +19,8 @@ SDK types are `Model<any>`-shaped, Pi's `Component` interface has an
 empty on purpose. Upstream relaxed the same rules for its own tree.
 
 The workspace's own rules are correct for the code the workspace writes, and
-the specification is explicit that the runtime must be *explained and
-characterized before it is restructured*. Rewriting eleven thousand lines to
+the specification is explicit that the runtime must be _explained and
+characterized before it is restructured_. Rewriting eleven thousand lines to
 satisfy rules the specification will replace anyway would bury the
 restructuring in mechanical churn.
 

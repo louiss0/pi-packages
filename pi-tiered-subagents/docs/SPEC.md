@@ -215,13 +215,13 @@ Use @juanibiapina/pi-extension-settings as the single settings backend, includin
 Automatic routing uses the resolved agent identifier and the family profile's
 required `group`:
 
-| Agent | Size group (`gpt`, `claude`, `gemini`, `qwen`) | Planner/worker group (`minimax`, `glm`, `hy`, `mimo`, `deepseek`) |
-| --- | --- | --- |
-| `worker` (general-purpose work) | One size below the parent, clamped at S | worker |
-| `researcher` | S | worker |
-| `debug` | M | worker |
-| `reviewer` | Equal: the parent's own size | planner |
-| `explore` | S | worker |
+| Agent                           | Size group (`gpt`, `claude`, `gemini`, `qwen`) | Planner/worker group (`minimax`, `glm`, `hy`, `mimo`, `deepseek`) |
+| ------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------- |
+| `worker` (general-purpose work) | One size below the parent, clamped at S        | worker                                                            |
+| `researcher`                    | S                                              | worker                                                            |
+| `debug`                         | M                                              | worker                                                            |
+| `reviewer`                      | Equal: the parent's own size                   | planner                                                           |
+| `explore`                       | S                                              | worker                                                            |
 
 Custom identifiers use worker behavior; this does not add a sixth shipped role.
 The mapping is shipped policy, not operator-configurable settings.
@@ -247,6 +247,7 @@ session's runnable models can win. Dated or specialized IDs are not fuzzy
 substitutes for the constructed identity; an explicit pin still resolves exactly.
 
 Provider selection is deterministic for each exact candidate ID:
+
 1. Prefer the parent's provider if runnable there.
 2. Otherwise accept a unique matching provider.
 3. Multiple other matching providers make the rung ambiguous/unusable. Continue

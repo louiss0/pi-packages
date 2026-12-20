@@ -28,12 +28,12 @@ supported configuration can be enforced.
 
 ## Approved test boundaries
 
-| Boundary | Observable guarantee |
-| --- | --- |
-| Production child construction and real SDK tool invocation | Allowed tools work and forbidden tools cannot execute, including nested codemode calls and after registry refresh. |
-| Real SDK session switching and public delegation API | A vetoed switch leaves delegation, results, and resumable children usable. |
-| Parent service discovery during child extension loading/disposal | Children cannot replace or delete the parent's published service. |
-| Public launch/run/cancellation/shutdown | Queued cancellation settles without unrelated capacity being released; late-created resources are cleaned up. |
+| Boundary                                                         | Observable guarantee                                                                                               |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Production child construction and real SDK tool invocation       | Allowed tools work and forbidden tools cannot execute, including nested codemode calls and after registry refresh. |
+| Real SDK session switching and public delegation API             | A vetoed switch leaves delegation, results, and resumable children usable.                                         |
+| Parent service discovery during child extension loading/disposal | Children cannot replace or delete the parent's published service.                                                  |
+| Public launch/run/cancellation/shutdown                          | Queued cancellation settles without unrelated capacity being released; late-created resources are cleaned up.      |
 
 ## Execution method
 
@@ -502,25 +502,25 @@ new errors or silently fix the old ones.
 
 **Reclassified as design decisions, not gaps:**
 
-- *Offline model responses.* Substituting the external response is the safety
+- _Offline model responses._ Substituting the external response is the safety
   rule this plan opened with: no credentials or network requests in
   compatibility checks. SDK dispatch, extension binding, tool pipelines, and
   veto sequencing still run for real.
-- *Bounded child shutdown.* Waiting indefinitely for a factory or provider that
+- _Bounded child shutdown._ Waiting indefinitely for a factory or provider that
   never returns would let one extension block Pi's exit. Cleanup is guaranteed
   when the resource arrives — proven for late children and late workspaces —
   rather than by hanging the parent.
 
 ## Evidence summary
 
-| Check | Result |
-| --- | --- |
-| Package tests (uncached) | 133 files, 2,466 passed, 1 skipped |
-| Package typecheck, lint, formatting check, metadata | passed |
-| Packed install + public types + Pi loader (Node 24) | passed |
-| Packed install on declared floor (Node 22.19.0) | passed |
-| Resource-only MCP against a live stdio server | passed |
-| Other seven workspace projects | passed |
+| Check                                               | Result                             |
+| --------------------------------------------------- | ---------------------------------- |
+| Package tests (uncached)                            | 133 files, 2,466 passed, 1 skipped |
+| Package typecheck, lint, formatting check, metadata | passed                             |
+| Packed install + public types + Pi loader (Node 24) | passed                             |
+| Packed install on declared floor (Node 22.19.0)     | passed                             |
+| Resource-only MCP against a live stdio server       | passed                             |
+| Other seven workspace projects                      | passed                             |
 
 ## Standing constraints
 

@@ -9,7 +9,6 @@
 
 `pi-prompt-guard` adds a validation layer in front of PI prompt execution. It intercepts slash-command prompt usage, resolves matching prompt files through PI's command registry, parses the prompt definition with its own internal prompt parser, and blocks invalid input before the agent starts. This helps catch malformed prompt templates, missing required arguments, and mismatched positional placeholders early, so prompt-driven workflows fail fast with actionable feedback instead of producing confusing agent behavior later in the turn.
 
-
 This package is meant to run as a PI extension and depends on the PI extension runtime.
 
 ## pi-prompt-guard
@@ -38,8 +37,8 @@ The core contract in this package is the relationship between a prompt's `argume
 
 ```md
 ---
-argument-hint: <project> [version]
----
+
+## argument-hint: <project> [version]
 ```
 
 This declares two positions:

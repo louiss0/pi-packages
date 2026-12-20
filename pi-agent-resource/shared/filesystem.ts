@@ -283,15 +283,9 @@ export class MemoryFileSystem implements ResourceFileSystem {
   }
   readFile(path: string): Promise<ResourceResult<string>> {
     return getResourceResult(async () => {
-      const content = await memoryFs.promises.readFile(path, {
+      return memoryFs.promises.readFile(path, {
         encoding: "utf8",
       });
-
-      if (typeof content === "string") {
-        return content;
-      }
-
-      return content.toString("utf-8");
     });
   }
   removeDirectory(path: string): Promise<ResourceResult<void>> {

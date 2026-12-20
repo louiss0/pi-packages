@@ -134,19 +134,19 @@ describe("AgentWidget under Pi's regular-mode renderer", () => {
     { rows: 18, agents: 6 },
     { rows: 24, agents: 6 },
     { rows: 40, agents: 1 },
-  ])("never forces a full redraw at $rows rows with $agents agents", ({
-    rows,
-    agents,
-  }) => {
-    const { fullRedraws } = animateUnderRealRenderer({
-      rows,
-      transcriptLines: 400,
-      agents,
-      ticks: 20,
-    });
+  ])(
+    "never forces a full redraw at $rows rows with $agents agents",
+    ({ rows, agents }) => {
+      const { fullRedraws } = animateUnderRealRenderer({
+        rows,
+        transcriptLines: 400,
+        agents,
+        ticks: 20,
+      });
 
-    expect(fullRedraws).toBe(0);
-  });
+      expect(fullRedraws).toBe(0);
+    },
+  );
 
   it("renders its full height when the terminal has room", () => {
     const { widgetLines } = animateUnderRealRenderer({

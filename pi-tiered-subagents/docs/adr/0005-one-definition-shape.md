@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-10-22
 ---
@@ -42,7 +43,7 @@ nonempty body replaces them.
 - Upstream's `<agent_instructions>` wrapper is the only shape. A specialist's
   body is now always wrapped, so it reads as the specialist's instructions
   rather than as the whole prompt.
-- The parent's *orchestration* instructions are still excluded, because
+- The parent's _orchestration_ instructions are still excluded, because
   upstream's inherited-identity cut already removes the session-resolved tail
   (ADR 0006, ADR 0008). What a child inherits is the operator's and the
   project's own words, not the parent's coordinator role.

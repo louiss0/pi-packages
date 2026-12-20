@@ -49,9 +49,14 @@ describe("agent save policy", () => {
     [{ model: "c" }, "Model must be at least 2 characters"],
     [{ model: "c".repeat(129) }, "Model must be 128 characters or fewer"],
     [{ model: "Claude" }, "Model must be lowercase"],
-  ])("preserves name, description and model rules while rejecting uppercase tools", (change, message) => {
-    expect(validateAgentSavePolicy({ ...valid, ...change })).toContain(message);
-  });
+  ])(
+    "preserves name, description and model rules while rejecting uppercase tools",
+    (change, message) => {
+      expect(validateAgentSavePolicy({ ...valid, ...change })).toContain(
+        message,
+      );
+    },
+  );
 
   it("accepts Pi names and both loaders' selector forms without requiring the parent session to have them", () => {
     expect(DEFAULT_AGENT_TOOLS).toBe("read,write,edit");

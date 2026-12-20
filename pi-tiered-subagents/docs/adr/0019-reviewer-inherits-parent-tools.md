@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-11-15
 supersedes: 0004 for Reviewer's tool selection

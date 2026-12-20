@@ -29,13 +29,13 @@ Background work returns an agent ID so the parent can continue. Completion is an
 
 The package ships one extension, loaded through `extensions/index.ts`. Its five specialist definitions are part of the runtime—not separate extensions or installable skills.
 
-| Specialist | When to use it | Default capabilities and context |
-| --- | --- | --- |
-| `explore` | Find files and trace existing behavior | Read-only file tools; fresh conversation; no shell |
-| `worker` | Implement and validate a scoped change | Inherits the parent's active capability tools; fresh conversation |
-| `reviewer` | Independently assess a supplied change | Inherits the parent's active capability tools; fresh conversation; may run checks but is instructed not to edit; needs the requirements and diff or readable diff artifact |
-| `debug` | Reproduce a failure and recommend a repair | Inherits active capability tools and the parent's conversation; instructed not to implement the production repair |
-| `researcher` | Investigate external facts | Read-only file tools plus `web_search`, when available; fresh conversation |
+| Specialist   | When to use it                             | Default capabilities and context                                                                                                                                           |
+| ------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `explore`    | Find files and trace existing behavior     | Read-only file tools; fresh conversation; no shell                                                                                                                         |
+| `worker`     | Implement and validate a scoped change     | Inherits the parent's active capability tools; fresh conversation                                                                                                          |
+| `reviewer`   | Independently assess a supplied change     | Inherits the parent's active capability tools; fresh conversation; may run checks but is instructed not to edit; needs the requirements and diff or readable diff artifact |
+| `debug`      | Reproduce a failure and recommend a repair | Inherits active capability tools and the parent's conversation; instructed not to implement the production repair                                                          |
+| `researcher` | Investigate external facts                 | Read-only file tools plus `web_search`, when available; fresh conversation                                                                                                 |
 
 All five start in the background by default. Tool availability still depends on the host session: naming an extension tool does not install it. Child capabilities exclude the three subagent-management tools, so children cannot recursively delegate.
 
@@ -45,13 +45,13 @@ All five start in the background by default. Tool availability still depends on 
 
 Opens an interactive menu for runtime controls. It takes no command arguments; choose the setting in the menu, then enter a value or toggle it.
 
-| Choice | Workflow impact |
-| --- | --- |
-| Max concurrency | Controls how many children can execute at once; default **4**. Workspace writer scheduling still applies. |
-| Consumed-session retention | Keeps a collected child's session available for follow-up; default **10 minutes**. |
-| Unconsumed-session retention | Caps how long an uncollected child's session is retained; default **720 minutes**. |
-| Abort all subagents on ESC | When enabled, interrupting the parent also stops queued and background children; enabled by default. Foreground work is interrupted either way. |
-| Mid-run updates | Allows background children to send material updates through `notify_parent`; enabled by default. Disabling it does not disable ask-back. |
+| Choice                       | Workflow impact                                                                                                                                 |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Max concurrency              | Controls how many children can execute at once; default **4**. Workspace writer scheduling still applies.                                       |
+| Consumed-session retention   | Keeps a collected child's session available for follow-up; default **10 minutes**.                                                              |
+| Unconsumed-session retention | Caps how long an uncollected child's session is retained; default **720 minutes**.                                                              |
+| Abort all subagents on ESC   | When enabled, interrupting the parent also stops queued and background children; enabled by default. Foreground work is interrupted either way. |
+| Mid-run updates              | Allows background children to send material updates through `notify_parent`; enabled by default. Disabling it does not disable ask-back.        |
 
 Menu changes are saved to the project's shared settings file, not the global file. Family routing profiles and other structured settings are configured in the [configuration guide](docs/configuration.md), rather than through this menu.
 
@@ -69,16 +69,16 @@ These tools are called by the parent agent. Required and optional arguments belo
 
 Launches a specialist for scoped work, or resumes an existing child for a follow-up. Use it when work benefits from a separate conversation, restricted capabilities, or independent assessment.
 
-| Argument | Required | Behavior |
-| --- | --- | --- |
-| `string:prompt` | Yes | Task instructions, or the follow-up message when resuming. |
-| `string:description` | Yes | Short task label, typically 3–5 words, shown in the UI. |
-| `string:subagent_type` | Yes | Shipped or custom agent identifier. Unknown and disabled identifiers are rejected, not replaced. |
-| `string:model` | No | Exact `provider/modelId` for a new launch; overrides the definition and automatic routing. Unavailable pins fail rather than silently rerouting. |
-| `string:thinking` | No | Reasoning request: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`, subject to model support and the reasoning rules below. |
-| `boolean:run_in_background` | No | `true` returns after acceptance; `false` awaits the outcome. New launches inherit the definition's default when omitted. Resumes default to foreground unless explicitly set to `true`. |
-| `string:resume` | No | Existing agent ID whose conversation should continue. Uses the captured session configuration rather than preparing a new model or capability set. |
-| `boolean:inherit_context` | No | For a new launch, overrides whether the child forks the parent's conversation branch. Otherwise the definition decides. The completed parent history is forked in memory as real session entries, not flattened into prose; only the child's own turns appear in its transcript. |
+| Argument                    | Required | Behavior                                                                                                                                                                                                                                                                         |
+| --------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `string:prompt`             | Yes      | Task instructions, or the follow-up message when resuming.                                                                                                                                                                                                                       |
+| `string:description`        | Yes      | Short task label, typically 3–5 words, shown in the UI.                                                                                                                                                                                                                          |
+| `string:subagent_type`      | Yes      | Shipped or custom agent identifier. Unknown and disabled identifiers are rejected, not replaced.                                                                                                                                                                                 |
+| `string:model`              | No       | Exact `provider/modelId` for a new launch; overrides the definition and automatic routing. Unavailable pins fail rather than silently rerouting.                                                                                                                                 |
+| `string:thinking`           | No       | Reasoning request: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`, subject to model support and the reasoning rules below.                                                                                                                                         |
+| `boolean:run_in_background` | No       | `true` returns after acceptance; `false` awaits the outcome. New launches inherit the definition's default when omitted. Resumes default to foreground unless explicitly set to `true`.                                                                                          |
+| `string:resume`             | No       | Existing agent ID whose conversation should continue. Uses the captured session configuration rather than preparing a new model or capability set.                                                                                                                               |
+| `boolean:inherit_context`   | No       | For a new launch, overrides whether the child forks the parent's conversation branch. Otherwise the definition decides. The completed parent history is forked in memory as real session entries, not flattened into prose; only the child's own turns appear in its transcript. |
 
 For example, a model-facing call can delegate exploration without waiting:
 
@@ -97,12 +97,12 @@ Background acceptance does not mean execution has started: the child may queue f
 
 Checks a child's progress or collects its outcome. Use it when the parent needs a result before deciding what to do next, or needs more detail than a completion notification provides.
 
-| Argument | Required | Behavior |
-| --- | --- | --- |
-| `string:agent_id` | Yes | ID returned by a launch. |
-| `boolean:wait` | No | Wait for completion instead of immediately reporting progress; defaults to `false`. |
-| `boolean:verbose` | No | Include the full conversation rather than only the report; defaults to `false`. |
-| `number:timeout` | No | Maximum wait in **seconds**, when waiting. Omit to wait without a timeout. Expiry returns current progress and does not stop the child. |
+| Argument          | Required | Behavior                                                                                                                                |
+| ----------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `string:agent_id` | Yes      | ID returned by a launch.                                                                                                                |
+| `boolean:wait`    | No       | Wait for completion instead of immediately reporting progress; defaults to `false`.                                                     |
+| `boolean:verbose` | No       | Include the full conversation rather than only the report; defaults to `false`.                                                         |
+| `number:timeout`  | No       | Maximum wait in **seconds**, when waiting. Omit to wait without a timeout. Expiry returns current progress and does not stop the child. |
 
 Reports include status, available results or errors, and execution details. A child's pending question can be returned with its outcome so the parent can answer through a resume.
 
@@ -125,10 +125,10 @@ Background children can also receive `notify_parent` with required `string:messa
 
 The extension registers no global keyboard shortcuts. The transcript viewer provides these local controls:
 
-| Keys | Interaction |
-| --- | --- |
-| <kbd>Esc</kbd> or <kbd>q</kbd> | Close the viewer and return to the parent conversation. |
-| <kbd>↑</kbd> / <kbd>k</kbd>, <kbd>↓</kbd> / <kbd>j</kbd> | Scroll one line up or down to inspect nearby transcript content. |
+| Keys                                                             | Interaction                                                                                             |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| <kbd>Esc</kbd> or <kbd>q</kbd>                                   | Close the viewer and return to the parent conversation.                                                 |
+| <kbd>↑</kbd> / <kbd>k</kbd>, <kbd>↓</kbd> / <kbd>j</kbd>         | Scroll one line up or down to inspect nearby transcript content.                                        |
 | <kbd>Shift</kbd> + <kbd>↑</kbd>, <kbd>Shift</kbd> + <kbd>↓</kbd> | Page through earlier or later output. Pi's configured alternate-screen page-up/down bindings also work. |
 
 Pi's configured alternate-screen top/bottom bindings jump to the beginning or end; the viewer footer displays the actual bindings. Mouse-wheel scrolling is also supported. Paging up or jumping to the top pauses live following, even when the content fits; returning to the bottom normally resumes following.
@@ -147,12 +147,12 @@ Concurrency admission applies to foreground and background work. Children run un
 
 A request model pin wins over a definition pin; otherwise the runtime routes from the parent's model using the resolved specialist identifier.
 
-| Specialist | Size families: GPT, Claude, Gemini chemical, Qwen | Planner/worker families: MiniMax, GLM, Hy, MiMo, DeepSeek |
-| --- | --- | --- |
-| `worker` | One size below the parent, clamped at S | Worker |
-| `explore`, `researcher` | S | Worker |
-| `debug` | M | Worker |
-| `reviewer` | Start at the parent's own rung | Planner |
+| Specialist              | Size families: GPT, Claude, Gemini chemical, Qwen | Planner/worker families: MiniMax, GLM, Hy, MiMo, DeepSeek |
+| ----------------------- | ------------------------------------------------- | --------------------------------------------------------- |
+| `worker`                | One size below the parent, clamped at S           | Worker                                                    |
+| `explore`, `researcher` | S                                                 | Worker                                                    |
+| `debug`                 | M                                                 | Worker                                                    |
+| `reviewer`              | Start at the parent's own rung                    | Planner                                                   |
 
 Custom identifiers use worker routing. Changing a display label does not change this policy. Routing is not always a downgrade: debugging can target M from an S parent, and reviewing can target a planner from a worker parent.
 
@@ -182,8 +182,8 @@ For example, `.pi/agents/reviewer.md` can change only a reviewer's reasoning whi
 
 ```markdown
 ---
-thinking: high
----
+
+## thinking: high
 ```
 
 A nonempty Markdown body replaces inherited standing instructions. Omitted fields inherit, `null` clears inherited model or thinking choices, `tools: inherit` uses the parent's active capability tools, and `tools: []` grants no capability tools. Broadening a specialist's tools changes its permissions and workspace scheduling; definitions are not merely labels.

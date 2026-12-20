@@ -121,17 +121,17 @@ describe("subagent metadata form", () => {
       advanced: false,
     });
   });
-  it.each([
-    "../escape",
-    "nul",
-  ])("rejects an unsafe name-derived filename: %s", (name) => {
-    const { form, done } = fixture({ ...essentials, name });
-    submit(form);
-    expect(done).not.toHaveBeenCalled();
-    expect(form.render(100).join("\n")).toContain(
-      "Name must be safe for a filename",
-    );
-  });
+  it.each(["../escape", "nul"])(
+    "rejects an unsafe name-derived filename: %s",
+    (name) => {
+      const { form, done } = fixture({ ...essentials, name });
+      submit(form);
+      expect(done).not.toHaveBeenCalled();
+      expect(form.render(100).join("\n")).toContain(
+        "Name must be safe for a filename",
+      );
+    },
+  );
   it("lets tool arrows navigate the embedded multiselect instead of changing fields", () => {
     const { form, done } = fixture();
     keys(form, "\t", "\t", "\t", "\x1b[B", " ", "\t", "\r");
@@ -141,42 +141,42 @@ describe("subagent metadata form", () => {
       advanced: false,
     });
   });
-  it.each([
-    "tintin",
-    "nico",
-  ] as const)("formats newly selected extension tools for %s", (runtime) => {
-    const { form, done } = fixture(essentials, runtime, "create", [
-      "read",
-      "write",
-      "edit",
-      "plain-extension",
-      "my_extension/tool",
-      "ext:already/tool",
-    ]);
-    keys(
-      form,
-      "\t",
-      "\t",
-      "\t",
-      "\x1b[B",
-      "\x1b[B",
-      "\x1b[B",
-      " ",
-      "\x1b[B",
-      " ",
-      "\x1b[B",
-      " ",
-      "\t",
-      "\r",
-    );
-    const extra =
-      runtime === "tintin"
-        ? "ext:plain-extension,ext:my_extension/tool,ext:already/tool"
-        : "plain-extension,my_extension/tool,ext:already/tool";
-    expect(done.mock.calls[0][0].frontmatter.tools).toBe(
-      `read,write,edit,${extra}`,
-    );
-  });
+  it.each(["tintin", "nico"] as const)(
+    "formats newly selected extension tools for %s",
+    (runtime) => {
+      const { form, done } = fixture(essentials, runtime, "create", [
+        "read",
+        "write",
+        "edit",
+        "plain-extension",
+        "my_extension/tool",
+        "ext:already/tool",
+      ]);
+      keys(
+        form,
+        "\t",
+        "\t",
+        "\t",
+        "\x1b[B",
+        "\x1b[B",
+        "\x1b[B",
+        " ",
+        "\x1b[B",
+        " ",
+        "\x1b[B",
+        " ",
+        "\t",
+        "\r",
+      );
+      const extra =
+        runtime === "tintin"
+          ? "ext:plain-extension,ext:my_extension/tool,ext:already/tool"
+          : "plain-extension,my_extension/tool,ext:already/tool";
+      expect(done.mock.calls[0][0].frontmatter.tools).toBe(
+        `read,write,edit,${extra}`,
+      );
+    },
+  );
   it("preserves existing unknown runtime selectors and legacy definitions on a no-op", () => {
     const initial = {
       name: "MixedCase",

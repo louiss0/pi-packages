@@ -11,11 +11,11 @@
 
 ## 1. The claim, in one paragraph
 
-`inherit_context: true` used to mean: *render the parent's conversation into a
-Markdown string and prepend that string to the child's first prompt*. I mean
-something structurally different now: *copy the completed portion of the
+`inherit_context: true` used to mean: _render the parent's conversation into a
+Markdown string and prepend that string to the child's first prompt_. I mean
+something structurally different now: _copy the completed portion of the
 parent's session tree into the child's session, as real session entries, before
-the child takes its first turn*. The child does not read a description of the
+the child takes its first turn_. The child does not read a description of the
 parent's conversation; it continues a branch of it. That is the whole point.
 The flattening was not merely inefficient — it destroyed the distinction
 between "a tool ran and produced this output" and "an assistant once said that
@@ -25,13 +25,13 @@ structure on the same model.
 
 ## 2. Vocabulary I am using
 
-| Term | What it is | What it is not |
-| --- | --- | --- |
-| **Parent branch** | The ordered list of entries from the root to the parent session's current leaf, as `SessionManager.getBranch()` reports it in memory. | A `.jsonl` file on disk. A rendered transcript. |
-| **Completed portion** | The parent branch minus the turn step that is still in flight. | "Everything except the last message" — see §7.2. |
-| **Uncommitted step** | The assistant message whose tool call is `subagent(...)`, together with any tool results produced for that same message before the child was created. | A completed assistant turn. A user message. |
-| **Inherited context** | The sanitized, re-chained completed portion, captured at request time and held on `ParentSnapshot.parentBranch`. | A string. A prompt prefix. A summary. |
-| **Fork boundary** | The point where inherited history ends and the child's own turns begin. | A turn number. A token count. |
+| Term                      | What it is                                                                                                                                               | What it is not                                                                           |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| **Parent branch**         | The ordered list of entries from the root to the parent session's current leaf, as `SessionManager.getBranch()` reports it in memory.                    | A `.jsonl` file on disk. A rendered transcript.                                          |
+| **Completed portion**     | The parent branch minus the turn step that is still in flight.                                                                                           | "Everything except the last message" — see §7.2.                                         |
+| **Uncommitted step**      | The assistant message whose tool call is `subagent(...)`, together with any tool results produced for that same message before the child was created.    | A completed assistant turn. A user message.                                              |
+| **Inherited context**     | The sanitized, re-chained completed portion, captured at request time and held on `ParentSnapshot.parentBranch`.                                         | A string. A prompt prefix. A summary.                                                    |
+| **Fork boundary**         | The point where inherited history ends and the child's own turns begin.                                                                                  | A turn number. A token count.                                                            |
 | **Child-only transcript** | The projection a reader sees: `getConversation()`, `agentMessages`, `get_subagent_result(verbose)`, the TUI viewer, and released-session file snapshots. | The raw `AgentSession.messages` array, which necessarily contains the inherited history. |
 
 The last row is the crux. There is **one** session and **two** legitimate
@@ -52,7 +52,7 @@ corollaries:
 
 1. **Queued children inherit the state at request time, not at slot-open
    time.** This is why `captureLaunchInputs()` in `src/runtime.ts` captures the
-   branch for *every* launch even though `Subagents.prepareLaunch()` in
+   branch for _every_ launch even though `Subagents.prepareLaunch()` in
    `src/service/subagents.ts` attaches it only when the resolved definition asks
    for it. Definition loading is asynchronous; by the time we know whether the
    child inherits context, the parent may have moved on. I accept the cost of
@@ -71,7 +71,7 @@ corollaries:
 
 ## 4. What "turn budgets are gone" actually means
 
-This was not "delete a knob". A turn budget was a *control*, and removing a
+This was not "delete a knob". A turn budget was a _control_, and removing a
 control collapses the meanings of several other things. When I say full
 removal, I mean that all of the following ceased to exist as concepts, not just
 as configuration:
@@ -137,7 +137,7 @@ Why I am uneasy, and why this belongs in the later conversation:
 
 - The live path is **identity-based and fragile in a specific direction**. If
   Pi ever copies message objects rather than reusing them, `indexOf` fails and
-  the fallback shows *all* messages — which re-exposes the parent's history to
+  the fallback shows _all_ messages — which re-exposes the parent's history to
   the operator, the exact thing we set out to prevent. The fallback is safe for
   compaction but unsafe for copying.
 - The file path is **structural and stable** but depends on `parseSessionEntries`
@@ -180,33 +180,33 @@ messages. `custom_message` entries are replayed as user-role messages by Pi's
 `thinking` block carrying a signature, regardless of provider metadata (none
 is available on a custom message).
 
-**What still bothers me.** I enumerated the surface by entry *type*, and that
-is the wrong shape of reasoning. The real question is: *which byte sequences
-can reach a provider request?* That includes, at minimum:
+**What still bothers me.** I enumerated the surface by entry _type_, and that
+is the wrong shape of reasoning. The real question is: _which byte sequences
+can reach a provider request?_ That includes, at minimum:
 
-| Surface | Currently sanitized? |
-| --- | --- |
-| `message` → assistant `content[]` | Yes |
-| `message` → user `content[]` | No (assumed safe) |
-| `message` → `toolResult` `content[]` | No |
-| `custom_message` `content[]` | Yes (after the fix) |
-| `context_edit.replacement.content` | Yes, only when the target is an assistant |
-| `compaction.summary` (free text) | No |
-| `branch_summary.summary` (free text) | No |
-| `custom` entry `data` | Not model-visible; skipped entirely |
+| Surface                              | Currently sanitized?                      |
+| ------------------------------------ | ----------------------------------------- |
+| `message` → assistant `content[]`    | Yes                                       |
+| `message` → user `content[]`         | No (assumed safe)                         |
+| `message` → `toolResult` `content[]` | No                                        |
+| `custom_message` `content[]`         | Yes (after the fix)                       |
+| `context_edit.replacement.content`   | Yes, only when the target is an assistant |
+| `compaction.summary` (free text)     | No                                        |
+| `branch_summary.summary` (free text) | No                                        |
+| `custom` entry `data`                | Not model-visible; skipped entirely       |
 
 Tool results are the interesting one: a tool can echo anything, including a
 payload that looks exactly like a signed thinking block. Compaction and branch
 summaries are prose, so a signature inside them is inert — but that is an
-argument about *semantics*, not about the parser, and I have not written it
+argument about _semantics_, not about the parser, and I have not written it
 down as an invariant.
 
-**The deeper question.** Should sanitization be a *property of the replay
-function* ("everything that becomes an LLM content block passes through one
+**The deeper question.** Should sanitization be a _property of the replay
+function_ ("everything that becomes an LLM content block passes through one
 filter") rather than a switch over entry types? If yes, `seedInheritedBranch`
 and `captureParentBranch` both need to agree about which entries produce
 content blocks, and the two modules currently disagree about what an entry
-*is* (one uses `Record<string, unknown>`, the other a `BranchRecord`). I would
+_is_ (one uses `Record<string, unknown>`, the other a `BranchRecord`). I would
 rather discuss that than keep adding cases.
 
 ### 6.2 The cut boundary
@@ -216,7 +216,7 @@ assistant message (the step that called `subagent`) and any partial tool
 results belonging to it, while **keeping** the parent's triggering user prompt
 and any earlier completed assistant + tool-result steps from the same turn —
 "the debug info is important". My first implementation returned
-`entries.slice(0, lastAssistantIdx)`, which discards *everything* after that
+`entries.slice(0, lastAssistantIdx)`, which discards _everything_ after that
 index, including trailing metadata and, more importantly, is phrased as a
 position rather than as a property of the in-flight turn.
 
@@ -231,15 +231,15 @@ tool results". That heuristic has holes:
 
 - **A completed final answer as the last assistant.** If the parent's last
   assistant message has no tool calls, no cut happens — correct. But if a
-  `custom_message` or `usage` entry is appended *after* a completed assistant
+  `custom_message` or `usage` entry is appended _after_ a completed assistant
   turn and the assistant had tool calls whose results appear before it, the
   `trailingResults` slice still sees those results and may wrongly conclude
-  "uncommitted". The check counts *trailing* results, not results belonging to
-  *that* message.
+  "uncommitted". The check counts _trailing_ results, not results belonging to
+  _that_ message.
 - **Parallel tool calls.** A parent turn can issue `read` and `subagent` in the
   same assistant message. `read` may have returned before the child was
   created, `subagent` has not. The requirement says keep the completed steps —
-  but both results are children of the *same* assistant message. Cutting the
+  but both results are children of the _same_ assistant message. Cutting the
   assistant entry necessarily orphans the `read` result. My implementation
   discards it. Preserving it would mean rewriting the assistant message to
   remove only the `subagent` tool call, which is a different and much more
@@ -277,8 +277,8 @@ message carrying the summary text (the SDK exposes no public
 `appendBranchSummary`, so an exact `branchSummary`-role message cannot be
 appended).
 
-**What still bothers me.** Replaying as a `custom_message` changes the *role*
-and the *shape* of that context. Pi's `createBranchSummaryMessage` wraps the
+**What still bothers me.** Replaying as a `custom_message` changes the _role_
+and the _shape_ of that context. Pi's `createBranchSummaryMessage` wraps the
 summary in a `BRANCH_SUMMARY_PREFIX` / `SUFFIX` envelope and gives it the
 `branchSummary` role; my version is a user-role custom message with the bare
 summary text. The information survives, but the model sees a different kind of
@@ -294,10 +294,10 @@ replaying them would let the parent's model override role-aware routing.
 Skipping `usage` is intentional — it would double-count the parent's tokens on
 the child's record. But `custom` entries can carry extension state that a
 child extension expects to find, and `session_info` carries the session name.
-Neither is model context, so neither belongs in the fork's *conversation* —
+Neither is model context, so neither belongs in the fork's _conversation_ —
 but "not model context" and "not needed" are different claims.
 
-**The deeper question.** Is the fork a *conversation* fork or a *session*
+**The deeper question.** Is the fork a _conversation_ fork or a _session_
 fork? The name says session, the implementation says conversation-only. If it
 is conversation-only, `Inherited context` in `GLOSSARY.md` should say so, and
 the skipped entry types should be an explicit, documented allowlist rather
@@ -348,8 +348,8 @@ These came out of the Standards review and are judgement calls, not defects:
    skip it without losing request-time capture semantics? (§3)
 7. Do we want any replacement control for a runaway child, or do context
    window + compaction + explicit abort suffice? (§4)
-8. Should `GLOSSARY.md` gain entries for *Fork boundary*, *Inherited context
-   entry*, and *Child-only transcript*, and should this decision get an ADR?
+8. Should `GLOSSARY.md` gain entries for _Fork boundary_, _Inherited context
+   entry_, and _Child-only transcript_, and should this decision get an ADR?
    (You explicitly declined an ADR earlier; I am re-raising it only because the
    boundary representation is a hard-to-reverse choice.)
 
@@ -372,14 +372,14 @@ These came out of the Standards review and are judgement calls, not defects:
 
 ## 10. Where to look
 
-| Concern | File |
-| --- | --- |
-| Capture, cut, re-chain, sanitize | `src/session/context.ts` |
-| Replay into a fresh session manager | `src/session/fork.ts` |
-| Request-time capture | `src/runtime.ts`, `src/service/subagents.ts` |
-| Seeding before session creation | `src/lifecycle/create-subagent-session.ts` |
-| Live child-only projection | `src/lifecycle/subagent-session.ts` |
-| Released child-only projection | `src/ui/session-navigation.ts` |
-| Legacy record tolerance | `src/persisted-record.ts` |
-| Vocabulary | `GLOSSARY.md` (Parent snapshot, Inherited context, Prepared launch) |
-| Current-state note | `docs/status.md` |
+| Concern                             | File                                                                |
+| ----------------------------------- | ------------------------------------------------------------------- |
+| Capture, cut, re-chain, sanitize    | `src/session/context.ts`                                            |
+| Replay into a fresh session manager | `src/session/fork.ts`                                               |
+| Request-time capture                | `src/runtime.ts`, `src/service/subagents.ts`                        |
+| Seeding before session creation     | `src/lifecycle/create-subagent-session.ts`                          |
+| Live child-only projection          | `src/lifecycle/subagent-session.ts`                                 |
+| Released child-only projection      | `src/ui/session-navigation.ts`                                      |
+| Legacy record tolerance             | `src/persisted-record.ts`                                           |
+| Vocabulary                          | `GLOSSARY.md` (Parent snapshot, Inherited context, Prepared launch) |
+| Current-state note                  | `docs/status.md`                                                    |

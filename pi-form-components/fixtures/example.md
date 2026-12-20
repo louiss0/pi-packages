@@ -5,7 +5,8 @@ Forms are where user intent becomes real action. They are also where many produc
 ## Why forms matter
 
 A good form helps people move forward with confidence. A bad form creates hesitation, errors, and abandonment. The difference usually comes down to a few fundamentals:
-This is soo good 
+This is soo good
+
 - clear field labels
 - helpful defaults
 - validation that guides instead of punishes
@@ -44,7 +45,7 @@ Accessibility is not a finishing step. It is part of the form itself. Focus orde
 
 The best form components disappear into the experience. They make complex workflows feel obvious, reliable, and calm. If a user finishes a form without stopping to think about the interface, the design did its job.
 
-It's awesome! for you and me! 
+It's awesome! for you and me!
 
 Life is the best for me! THis is not good!
 

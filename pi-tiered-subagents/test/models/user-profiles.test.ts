@@ -47,20 +47,20 @@ describe("parseProfile", () => {
     expect(loaded.problems).toEqual([]);
     expect(loaded.profiles.get("claude")).toEqual(parsed.profile);
   });
-  it.each([
-    "XS",
-    "XXL",
-    "xl",
-    "",
-    4,
-  ])("rejects an invalid size label: %j", (size) => {
-    expect(
-      parseProfile("gpt", { group: "size", tiers: [{ tier: "astra", size }] }),
-    ).toMatchObject({
-      ok: false,
-      problem: expect.stringContaining("tiers[0].size"),
-    });
-  });
+  it.each(["XS", "XXL", "xl", "", 4])(
+    "rejects an invalid size label: %j",
+    (size) => {
+      expect(
+        parseProfile("gpt", {
+          group: "size",
+          tiers: [{ tier: "astra", size }],
+        }),
+      ).toMatchObject({
+        ok: false,
+        problem: expect.stringContaining("tiers[0].size"),
+      });
+    },
+  );
   it("requires and preserves planner-worker labels", () => {
     expect(
       parseProfile("glm", {

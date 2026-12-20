@@ -595,24 +595,23 @@ describe("createAgentTool — resume path", () => {
       expect(record.consumed).toBe(false);
     });
 
-    it.for([
-      "unknown-agent",
-      "still-running",
-      "resume-queued",
-    ] as const)("words a %s refusal the way the foreground resume does", async (reason) => {
-      const foreground = createToolDeps();
-      mockResumeRefusal(foreground, reason);
-      const background = createToolDeps();
-      mockResumeRefusal(background, reason);
+    it.for(["unknown-agent", "still-running", "resume-queued"] as const)(
+      "words a %s refusal the way the foreground resume does",
+      async (reason) => {
+        const foreground = createToolDeps();
+        mockResumeRefusal(foreground, reason);
+        const background = createToolDeps();
+        mockResumeRefusal(background, reason);
 
-      const expected = await execute(foreground, {
-        ...backgroundResume,
-        run_in_background: undefined,
-      });
-      const result = await execute(background, backgroundResume);
+        const expected = await execute(foreground, {
+          ...backgroundResume,
+          run_in_background: undefined,
+        });
+        const result = await execute(background, backgroundResume);
 
-      expect(textOf(result)).toBe(textOf(expected));
-    });
+        expect(textOf(result)).toBe(textOf(expected));
+      },
+    );
 
     it("resumes in the foreground when the call says run_in_background: false", async () => {
       const deps = createToolDeps();

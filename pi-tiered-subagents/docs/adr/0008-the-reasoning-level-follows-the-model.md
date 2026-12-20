@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-10-22
 superseded_by: 0013 and then 0017 for automatic reasoning policy
@@ -39,7 +40,7 @@ level means.
 
 The harder rule is the retained-parent one. When no lower model was available,
 the child keeps the parent's model — and then the temptation is to give it the
-*default* level, which may be *more* effort than the parent was running at. A
+_default_ level, which may be _more_ effort than the parent was running at. A
 cost-saving fallback that raises the cost is not a saving.
 
 ## Decision
@@ -50,9 +51,9 @@ cost-saving fallback that raises the cost is not a saving.
 - A level the model does not support is clamped with Pi's own
   `clampThinkingLevel`, and the clamp is reported in the launch note.
 - A model that does not reason is not a failure: the level is discarded and
-  reported as *not applicable*, and the launch goes ahead.
+  reported as _not applicable_, and the launch goes ahead.
 - When the parent's model is kept, the effort never rises: medium or low are
-  taken only when they are *below* the effort the parent was running at;
+  taken only when they are _below_ the effort the parent was running at;
   otherwise a supported level below it; otherwise the parent's own effort
   stands.
 

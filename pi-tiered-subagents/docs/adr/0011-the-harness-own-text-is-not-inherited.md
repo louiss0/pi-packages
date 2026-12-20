@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-10-22
 ---
@@ -16,7 +17,7 @@ expert coding assistant operating inside pi, a coding agent harness. You help
 users by reading files, executing commands, editing code, and writing new
 files."
 
-That sentence describes the *harness's* role: an assistant helping a user,
+That sentence describes the _harness's_ role: an assistant helping a user,
 with a shell and an editor. A child is none of those things. It is a
 specialist with a named tool list — a read-only one has no shell and no
 editor — and the inherited claim tells it to do what it cannot do, and to

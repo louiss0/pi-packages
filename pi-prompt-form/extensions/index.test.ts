@@ -74,15 +74,15 @@ describe("tokenizePromptInput", () => {
     { text: "/release line1\nline2", passedArguments: ["line1", "line2"] },
   ];
 
-  it.for(delimiterCases)("uses whitespace as the only argument delimiter", ({
-    text,
-    passedArguments,
-  }) => {
-    expect(tokenizePromptInput(text)).toEqual({
-      commandName: "release",
-      passedArguments,
-    });
-  });
+  it.for(delimiterCases)(
+    "uses whitespace as the only argument delimiter",
+    ({ text, passedArguments }) => {
+      expect(tokenizePromptInput(text)).toEqual({
+        commandName: "release",
+        passedArguments,
+      });
+    },
+  );
 });
 
 describe("createPromptArgumentsForm", () => {

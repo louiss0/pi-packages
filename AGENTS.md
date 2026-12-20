@@ -36,3 +36,10 @@
 - do not add package-level devDependencies for shared Pi runtime packages when they already exist at the workspace root
 - avoid leaking external class types with private fields across package boundaries in exported APIs
 - for workspace packages, prefer root-managed versions and type surfaces based on local/public abstractions instead of concrete foreign class types
+
+## TypeScript compiler and API
+
+- Nx typechecks use the root `typescript-native` alias (TypeScript 7); run `pnpm --workspace-root exec tsc` to avoid package-local TS 6 shims.
+- The `typescript` catalog aliases `@typescript/typescript6` for Nx, ESLint, and compiler-API consumers. Keep this compatibility API alongside the native compiler.
+- After catalog upgrades, run `pnpm dedupe` and inspect installed workspace peers; `pnpm update` can leave auto-installed peers on older versions.
+- The generated routing matrix is excluded from Biome formatting. Regenerate it with `pnpm nx run pi-tiered-subagents:regenerate-model-matrix`.

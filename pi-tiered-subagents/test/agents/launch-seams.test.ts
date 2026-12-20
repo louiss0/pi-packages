@@ -455,26 +455,25 @@ describe("the service door", () => {
     );
   });
 
-  it.each([
-    "*",
-    "+codemode",
-    "-write",
-  ])("rejects unsafe tool selection %s before accepting a launch", async (selection) => {
-    const { adapter, manager } = makeAdapter({
-      ...defaultDefinition("worker", "shipped"),
-      tools: { kind: "explicit", names: [selection] },
-    });
+  it.each(["*", "+codemode", "-write"])(
+    "rejects unsafe tool selection %s before accepting a launch",
+    async (selection) => {
+      const { adapter, manager } = makeAdapter({
+        ...defaultDefinition("worker", "shipped"),
+        tools: { kind: "explicit", names: [selection] },
+      });
 
-    const result = await adapter.launch("worker", "do it");
+      const result = await adapter.launch("worker", "do it");
 
-    expect(result).toMatchObject({
-      kind: "rejected",
-      reason: "configuration",
-      message: expect.stringContaining("concrete tool names"),
-    });
-    expect(manager.spawn).not.toHaveBeenCalled();
-    expect(manager.spawnAndWait).not.toHaveBeenCalled();
-  });
+      expect(result).toMatchObject({
+        kind: "rejected",
+        reason: "configuration",
+        message: expect.stringContaining("concrete tool names"),
+      });
+      expect(manager.spawn).not.toHaveBeenCalled();
+      expect(manager.spawnAndWait).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects an unknown programmatic type before creating a manager record", async () => {
     const { adapter, manager } = makeAdapter();
@@ -629,47 +628,52 @@ describe("automatic model selection at launch", () => {
   it.each([
     ["acme", "wonder-model-9", false],
     ["openai", "gpt-5.4-nano", true],
-  ])("keeps %s/%s and selects the upper median supported effort", (provider, id, registryHasParent) => {
-    const parent = makeReasoningModel({
-      provider,
-      id,
-      thinkingLevelMap: {
-        off: "off",
-        minimal: null,
-        low: "low",
-        medium: "medium",
-        high: "high",
-        xhigh: "xhigh",
-        max: "max",
-      },
-    });
-    const result = resolveSpawnConfig(
-      { subagent_type: "worker", prompt: "do it", description: "d" },
-      registryWith("worker", {}),
-      {
-        parentModel: parent,
-        modelRegistry: {
-          getAll: () => (registryHasParent ? [parent] : []),
-          getAvailable: () => (registryHasParent ? [parent] : []),
-          find: (candidateProvider, candidateId) =>
-            registryHasParent &&
-            candidateProvider === provider &&
-            candidateId === id
-              ? parent
-              : undefined,
+  ])(
+    "keeps %s/%s and selects the upper median supported effort",
+    (provider, id, registryHasParent) => {
+      const parent = makeReasoningModel({
+        provider,
+        id,
+        thinkingLevelMap: {
+          off: "off",
+          minimal: null,
+          low: "low",
+          medium: "medium",
+          high: "high",
+          xhigh: "xhigh",
+          max: "max",
         },
-        ladders: {
-          profiles: new Map(SHIPPED_PROFILES.map((p) => [p.family, p])),
-          strategies: strategiesByFamily(SHIPPED_STRATEGIES),
+      });
+      const result = resolveSpawnConfig(
+        { subagent_type: "worker", prompt: "do it", description: "d" },
+        registryWith("worker", {}),
+        {
+          parentModel: parent,
+          modelRegistry: {
+            getAll: () => (registryHasParent ? [parent] : []),
+            getAvailable: () => (registryHasParent ? [parent] : []),
+            find: (candidateProvider, candidateId) =>
+              registryHasParent &&
+              candidateProvider === provider &&
+              candidateId === id
+                ? parent
+                : undefined,
+          },
+          ladders: {
+            profiles: new Map(SHIPPED_PROFILES.map((p) => [p.family, p])),
+            strategies: strategiesByFamily(SHIPPED_STRATEGIES),
+          },
         },
-      },
-    );
-    expect(result).not.toHaveProperty("error");
-    if ("error" in result) return;
-    expect(result.execution.modelIdentity).toEqual({ provider, id });
-    expect(result.execution.thinkingDecision.level).toBe("high");
-    expect(result.execution.thinkingDecision.reason).toContain("upper median");
-  });
+      );
+      expect(result).not.toHaveProperty("error");
+      if ("error" in result) return;
+      expect(result.execution.modelIdentity).toEqual({ provider, id });
+      expect(result.execution.thinkingDecision.level).toBe("high");
+      expect(result.execution.thinkingDecision.reason).toContain(
+        "upper median",
+      );
+    },
+  );
 
   it.each([
     ["reviewer", "claude-opus-4-5"],

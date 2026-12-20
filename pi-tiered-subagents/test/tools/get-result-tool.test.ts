@@ -802,18 +802,16 @@ describe("createGetResultTool — bounded wait", () => {
     await record.promise;
   });
 
-  it.each([
-    0,
-    -1,
-    Number.NaN,
-    2_147_484,
-  ])("rejects a timeout of %s", async (timeout) => {
-    const manager = makeManager(new Map([["agent-1", createTestSubagent()]]));
+  it.each([0, -1, Number.NaN, 2_147_484])(
+    "rejects a timeout of %s",
+    async (timeout) => {
+      const manager = makeManager(new Map([["agent-1", createTestSubagent()]]));
 
-    await expect(
-      execute(manager, { agent_id: "agent-1", wait: true, timeout }),
-    ).rejects.toThrow("Invalid timeout");
-  });
+      await expect(
+        execute(manager, { agent_id: "agent-1", wait: true, timeout }),
+      ).rejects.toThrow("Invalid timeout");
+    },
+  );
 
   it("tells the model that an expired wait does not stop the agent", () => {
     const definition = registeredTool("get_subagent_result");

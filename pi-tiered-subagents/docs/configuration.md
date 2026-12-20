@@ -10,13 +10,13 @@ configuration, not the historical upstream `subagents.json` format.
 
 ## Choose the right configuration surface
 
-| You want to… | Configure… |
-| --- | --- |
-| Let the runtime choose a model for the task | Nothing: request a shipped specialist without a model pin |
-| Use a particular model for one task | `model` in the `subagent` request |
+| You want to…                                       | Configure…                                                  |
+| -------------------------------------------------- | ----------------------------------------------------------- |
+| Let the runtime choose a model for the task        | Nothing: request a shipped specialist without a model pin   |
+| Use a particular model for one task                | `model` in the `subagent` request                           |
 | Always use your preferred model for one specialist | `model` in `.pi/agents/<name>.md` or your global agent file |
-| Change the tiers used by automatic family routing | `familyProfiles` in the shared settings store |
-| Change concurrency or retention | `/subagents:settings` or the shared settings file |
+| Change the tiers used by automatic family routing  | `familyProfiles` in the shared settings store               |
+| Change concurrency or retention                    | `/subagents:settings` or the shared settings file           |
 
 - [How automatic selection works](#how-automatic-selection-works)
 - [Pick your own model](#pick-your-own-model)
@@ -46,13 +46,13 @@ unrelated modes:
 
 ### Role targets
 
-| Specialist identifier | Size-family target | Planner/worker-family target |
-| --- | --- | --- |
-| `worker` | One size below the parent, with S as the floor | worker |
-| `explore` | S | worker |
-| `researcher` | S | worker |
-| `debug` | M | worker |
-| `reviewer` | Equal: start at the parent's own rung | planner |
+| Specialist identifier | Size-family target                             | Planner/worker-family target |
+| --------------------- | ---------------------------------------------- | ---------------------------- |
+| `worker`              | One size below the parent, with S as the floor | worker                       |
+| `explore`             | S                                              | worker                       |
+| `researcher`          | S                                              | worker                       |
+| `debug`               | M                                              | worker                       |
+| `reviewer`            | Equal: start at the parent's own rung          | planner                      |
 
 This mapping is shipped policy, not a configurable role-to-model map. A custom
 identifier such as `auditor` uses **worker routing**, even if its description says
@@ -67,17 +67,17 @@ Worker targets L, while its Reviewer starts at the parent's own XL rung.
 
 ### Built-in families
 
-| Family key | Group | Shipped tier relationships |
-| --- | --- | --- |
-| `gpt` | `size` | Astra = XL → Sol = L → Terra, Pro, unnamed default = M → Luna, Mini, Nano = S |
-| `claude` | `size` | Fable = XL → Opus = L → Sonnet = M → Haiku = S |
-| `qwen` | `size` | Max = L → Plus = M → Flash = S |
-| `gemini` | `size` | Chemical line: Krypton = XL → Carbon = L → Argon = M → Hydrogen = S |
-| `minimax` | `planner-worker` | Highspeed, unnamed default = planner → Flash = worker |
-| `glm` | `planner-worker` | Unnamed default = planner → Flash = worker |
-| `hy` | `planner-worker` | Unnamed default = planner → Flash = worker |
-| `mimo` | `planner-worker` | Pro Ultraspeed, Pro, unnamed default = planner → Flash = worker |
-| `deepseek` | `planner-worker` | Pro = planner; no worker rung |
+| Family key | Group            | Shipped tier relationships                                                    |
+| ---------- | ---------------- | ----------------------------------------------------------------------------- |
+| `gpt`      | `size`           | Astra = XL → Sol = L → Terra, Pro, unnamed default = M → Luna, Mini, Nano = S |
+| `claude`   | `size`           | Fable = XL → Opus = L → Sonnet = M → Haiku = S                                |
+| `qwen`     | `size`           | Max = L → Plus = M → Flash = S                                                |
+| `gemini`   | `size`           | Chemical line: Krypton = XL → Carbon = L → Argon = M → Hydrogen = S           |
+| `minimax`  | `planner-worker` | Highspeed, unnamed default = planner → Flash = worker                         |
+| `glm`      | `planner-worker` | Unnamed default = planner → Flash = worker                                    |
+| `hy`       | `planner-worker` | Unnamed default = planner → Flash = worker                                    |
+| `mimo`     | `planner-worker` | Pro Ultraspeed, Pro, unnamed default = planner → Flash = worker               |
+| `deepseek` | `planner-worker` | Pro = planner; no worker rung                                                 |
 
 These are routing relationships, **not a vendor release list or an availability
 promise**. The authoritative data is in
@@ -155,11 +155,11 @@ wins over a definition pin, but does not change that file for future calls.
 Definitions are Markdown files with YAML frontmatter. The filename, lowercased,
 is the specialist identifier.
 
-| Priority | Location |
-| --- | --- |
-| Highest | `<cwd>/.pi/agents/<name>.md` |
-| Next | `<agentDir>/agents/<name>.md` |
-| Lowest | Shipped definition, if that identifier exists |
+| Priority | Location                                      |
+| -------- | --------------------------------------------- |
+| Highest  | `<cwd>/.pi/agents/<name>.md`                  |
+| Next     | `<agentDir>/agents/<name>.md`                 |
+| Lowest   | Shipped definition, if that identifier exists |
 
 The default agent directory is `~/.pi/agent`; `PI_CODING_AGENT_DIR` relocates it.
 Project paths are relative to the parent session's working directory.
@@ -168,6 +168,7 @@ To pin every review in this project, create `.pi/agents/reviewer.md`:
 
 ```markdown
 ---
+
 model: anthropic/claude-sonnet-4-5
 thinking: high
 ---
@@ -179,6 +180,7 @@ one project, use:
 
 ```markdown
 ---
+
 model: null
 thinking: null
 ---
@@ -189,16 +191,16 @@ clears an inherited optional choice.
 
 ### Definition fields
 
-| Frontmatter field | Meaning |
-| --- | --- |
-| `display_name` | Human-readable label; does not change routing identity |
-| `description` | Short description used in the specialist catalogue |
-| `model` | Exact `provider/modelId`; unset means automatic routing |
-| `thinking` | Explicit reasoning level; unset means automatic reasoning |
-| `tools` | Complete allowlist, `inherit`, `none`, or `[]` |
-| `inherit_context` | Whether the child forks the parent's completed conversation branch as real session entries |
-| `run_in_background` | Default execution mode |
-| `enabled` | `false` prevents this specialist from being requested |
+| Frontmatter field   | Meaning                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| `display_name`      | Human-readable label; does not change routing identity                                     |
+| `description`       | Short description used in the specialist catalogue                                         |
+| `model`             | Exact `provider/modelId`; unset means automatic routing                                    |
+| `thinking`          | Explicit reasoning level; unset means automatic reasoning                                  |
+| `tools`             | Complete allowlist, `inherit`, `none`, or `[]`                                             |
+| `inherit_context`   | Whether the child forks the parent's completed conversation branch as real session entries |
+| `run_in_background` | Default execution mode                                                                     |
+| `enabled`           | `false` prevents this specialist from being requested                                      |
 
 Overrides merge **field by field**, not by concatenating lists. An omitted field
 keeps the lower layer. An empty Markdown body keeps the inherited instructions;
@@ -240,10 +242,10 @@ while the remaining entries are re-chained. The child's transcript viewer and
 Operational settings and family profiles use the shared store provided by
 `@juanibiapina/pi-extension-settings`:
 
-| Scope | File |
-| --- | --- |
-| Global | `<agentDir>/settings-extensions.json` |
-| Project | `<cwd>/.pi/settings-extensions.json` |
+| Scope   | File                                  |
+| ------- | ------------------------------------- |
+| Global  | `<agentDir>/settings-extensions.json` |
+| Project | `<cwd>/.pi/settings-extensions.json`  |
 
 Both files are optional. Project settings override global settings; absent values
 use the shipped defaults. The package writes **only the project file** when you
@@ -348,7 +350,7 @@ selects `high`. Parent effort never changes automatic selection, including when
 the model itself was retained.
 
 Explicit levels are clamped to what the model supports. A non-reasoning model
-reports *not applicable*. Explicit `off` is not allowed for a reasoning model.
+reports _not applicable_. Explicit `off` is not allowed for a reasoning model.
 
 Thinking choices are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`,
 subject to those model-specific rules. In model-facing calls the field is
@@ -359,22 +361,22 @@ subject to those model-specific rules. In model-facing calls the field is
 Use `/subagents:settings` for the ordinary runtime controls. These do not change
 the role policy or pin models.
 
-| Setting | Default | Meaning / accepted on-disk range |
-| --- | --- | --- |
-| `maxConcurrent` | `4` | 1–1024 concurrent children; workspace writer scheduling still applies |
-| `consumedSessionRetentionMinutes` | `10` | Retain a collected child's session; 1–20,160 minutes |
-| `unconsumedSessionRetentionMinutes` | `720` | Safety retention for an uncollected child's session; 1–20,160 minutes |
-| `abortAllOnInterrupt` | `true` | ESC stops background/queued children too; foreground work aborts on ESC either way |
-| `midRunUpdates` | `true` | Give background children `notify_parent`; disabling it does not disable ask-back |
+| Setting                             | Default | Meaning / accepted on-disk range                                                   |
+| ----------------------------------- | ------- | ---------------------------------------------------------------------------------- |
+| `maxConcurrent`                     | `4`     | 1–1024 concurrent children; workspace writer scheduling still applies              |
+| `consumedSessionRetentionMinutes`   | `10`    | Retain a collected child's session; 1–20,160 minutes                               |
+| `unconsumedSessionRetentionMinutes` | `720`   | Safety retention for an uncollected child's session; 1–20,160 minutes              |
+| `abortAllOnInterrupt`               | `true`  | ESC stops background/queued children too; foreground work aborts on ESC either way |
+| `midRunUpdates`                     | `true`  | Give background children `notify_parent`; disabling it does not disable ask-back   |
 
 The following structured settings are hand-edited, JSON-encoded strings rather
 than settings-menu controls:
 
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `familyProfiles` | Shipped profiles | Automatic-routing family replacements |
-| `excludedExtensionPackages` | `[]` | Exact configured package source strings whose extensions children must not load; skills, prompts, and themes stay available |
-| `promptInheritance` | `{}` | Provider-to-strategy map: `full` by default, optionally `portable` |
+| Setting                     | Default          | Meaning                                                                                                                     |
+| --------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `familyProfiles`            | Shipped profiles | Automatic-routing family replacements                                                                                       |
+| `excludedExtensionPackages` | `[]`             | Exact configured package source strings whose extensions children must not load; skills, prompts, and themes stay available |
+| `promptInheritance`         | `{}`             | Provider-to-strategy map: `full` by default, optionally `portable`                                                          |
 
 Project `excludedExtensionPackages` replaces the global list. Project
 `promptInheritance` replaces the global map as a whole. Only `familyProfiles`
@@ -394,16 +396,16 @@ should keep the default `full` behavior.
 
 ## Troubleshooting
 
-| Symptom | What to check |
-| --- | --- |
-| The child kept the parent's model | Inspect the launch reason: unknown family/tier/version, absent role target, unavailable IDs in every lower version, or provider ambiguity can cause retention. Reviewer Equal may intentionally keep its rung. |
-| My model choice was ignored | A request pin wins over a definition pin. Check project overrides and the resolved identifier. Changing a display name does not change routing policy. |
-| My custom reviewer steps down like a Worker | Custom identifiers use worker policy; override `reviewer.md` or pin the custom specialist's model. |
-| A configured model fails | Verify the full exact `provider/modelId` and session access. Explicit choices never silently reroute. |
-| My profile does not load | Check the string-valued store wrapper, then diagnostics for `group`, required labels, unknown fields, duplicate tiers, and unsupported naming structures. |
-| A smaller model exists but was skipped | It must have the exact constructed ID in the parent's version or a lower version the downward walk produces, and meet target/provider rules. A higher version or dated alias is not a substitute. |
-| Removing a project setting did not restore defaults | A global override may still apply. Clear an inherited model/thinking pin with `null` in the project definition. |
-| A changed setting did not affect a resumed child | Resume keeps the captured configuration; launch a new child for new model selection. |
+| Symptom                                             | What to check                                                                                                                                                                                                  |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The child kept the parent's model                   | Inspect the launch reason: unknown family/tier/version, absent role target, unavailable IDs in every lower version, or provider ambiguity can cause retention. Reviewer Equal may intentionally keep its rung. |
+| My model choice was ignored                         | A request pin wins over a definition pin. Check project overrides and the resolved identifier. Changing a display name does not change routing policy.                                                         |
+| My custom reviewer steps down like a Worker         | Custom identifiers use worker policy; override `reviewer.md` or pin the custom specialist's model.                                                                                                             |
+| A configured model fails                            | Verify the full exact `provider/modelId` and session access. Explicit choices never silently reroute.                                                                                                          |
+| My profile does not load                            | Check the string-valued store wrapper, then diagnostics for `group`, required labels, unknown fields, duplicate tiers, and unsupported naming structures.                                                      |
+| A smaller model exists but was skipped              | It must have the exact constructed ID in the parent's version or a lower version the downward walk produces, and meet target/provider rules. A higher version or dated alias is not a substitute.              |
+| Removing a project setting did not restore defaults | A global override may still apply. Clear an inherited model/thinking pin with `null` in the project definition.                                                                                                |
+| A changed setting did not affect a resumed child    | Resume keeps the captured configuration; launch a new child for new model selection.                                                                                                                           |
 
 For implementation details, see [model selection](../src/models/selection.ts),
 [role policy](../src/models/role-policy.ts), [routing](../src/models/router.ts),

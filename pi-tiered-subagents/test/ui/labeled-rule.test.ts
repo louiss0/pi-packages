@@ -93,15 +93,16 @@ describe("labeledRule", () => {
       ["wide glyphs", ["审查 the diff"], ["↑↓"]],
     ];
 
-    it.each(
-      cases,
-    )("spans exactly the width it is given (%s)", (_name, left, right) => {
-      for (let width = 6; width <= 120; width++) {
-        expect(
-          visibleWidth(labeledRule(width, plain, left, right)),
-          `width ${width}`,
-        ).toBe(width);
-      }
-    });
+    it.each(cases)(
+      "spans exactly the width it is given (%s)",
+      (_name, left, right) => {
+        for (let width = 6; width <= 120; width++) {
+          expect(
+            visibleWidth(labeledRule(width, plain, left, right)),
+            `width ${width}`,
+          ).toBe(width);
+        }
+      },
+    );
   });
 });

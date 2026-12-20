@@ -17,6 +17,10 @@ async function boundaryMessages(
 }
 
 describe("configured UI dependency guard", () => {
+  beforeAll(async () => {
+    await eslint.calculateConfigForFile(path.join(ui, "boundary-fixture.ts"));
+  }, 60000);
+
   it("rejects a relative import of execution implementation", async () => {
     const messages = await boundaryMessages(
       'import { SubagentManager } from "../lifecycle/subagent-manager";',

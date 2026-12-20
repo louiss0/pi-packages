@@ -173,69 +173,69 @@ describe("pack-first skill invocation", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    "file",
-    "symlink",
-  ])("reports malformed standalone %s skills while still saving valid pack skills", async (kind) => {
-    const malformed = join(
-      home.path,
-      ".pi",
-      "packs",
-      "alpha",
-      "skills",
-      "broken.md",
-    );
-    const content =
-      "---\nname: broken\ndescription: [\n---\nBroken standalone skill\n";
-    await writeFile(malformed, content);
-    if (kind === "symlink") {
-      const readEntries = NodeFileSystem.prototype.readDirectoryEntries;
-      vi.spyOn(
-        NodeFileSystem.prototype,
-        "readDirectoryEntries",
-      ).mockImplementation(async (path) => {
-        const result = await readEntries(path);
-        if (!result.success) return result;
-        return {
-          success: true,
-          data: result.data.map((entry) =>
-            entry.name === "broken.md"
-              ? {
-                  name: entry.name,
-                  isDirectory: () => false,
-                  isFile: () => false,
-                  isSymbolicLink: () => true,
-                }
-              : entry,
-          ),
-        };
-      });
-    }
-    let step = 0;
-    const custom = vi.fn(
-      (factory: Factory) =>
-        new Promise<unknown>((done) => {
-          const component = factory(tui, theme, {}, done);
-          if (step++ !== 0) {
-            expect(component.render(120).join("\n")).not.toContain("broken");
-            component.handleInput?.(" ");
-          }
-          component.handleInput?.("\r");
-        }),
-    );
-    await commands()
-      .find(([name]) => name === "resource:pack:skill")![1]
-      .handler("invocation", context(custom));
-    expect(notify).toHaveBeenCalledWith(
-      expect.stringContaining(malformed),
-      "warning",
-    );
-    expect(await readFile(malformed, "utf8")).toBe(content);
-    expect(await readFile(secondSkill, "utf8")).toContain(
-      "disable-model-invocation: false",
-    );
-    expect(reload).toHaveBeenCalledTimes(1);
-  });
+  it.each(["file", "symlink"])(
+    "reports malformed standalone %s skills while still saving valid pack skills",
+    async (kind) => {
+      const malformed = join(
+        home.path,
+        ".pi",
+        "packs",
+        "alpha",
+        "skills",
+        "broken.md",
+      );
+      const content =
+        "---\nname: broken\ndescription: [\n---\nBroken standalone skill\n";
+      await writeFile(malformed, content);
+      if (kind === "symlink") {
+        const readEntries = NodeFileSystem.prototype.readDirectoryEntries;
+        vi.spyOn(
+          NodeFileSystem.prototype,
+          "readDirectoryEntries",
+        ).mockImplementation(async (path) => {
+          const result = await readEntries(path);
+          if (!result.success) return result;
+          return {
+            success: true,
+            data: result.data.map((entry) =>
+              entry.name === "broken.md"
+                ? {
+                    name: entry.name,
+                    isDirectory: () => false,
+                    isFile: () => false,
+                    isSymbolicLink: () => true,
+                  }
+                : entry,
+            ),
+          };
+        });
+      }
+      let step = 0;
+      const custom = vi.fn(
+        (factory: Factory) =>
+          new Promise<unknown>((done) => {
+            const component = factory(tui, theme, {}, done);
+            if (step++ !== 0) {
+              expect(component.render(120).join("\n")).not.toContain("broken");
+              component.handleInput?.(" ");
+            }
+            component.handleInput?.("\r");
+          }),
+      );
+      await commands()
+        .find(([name]) => name === "resource:pack:skill")![1]
+        .handler("invocation", context(custom));
+      expect(notify).toHaveBeenCalledWith(
+        expect.stringContaining(malformed),
+        "warning",
+      );
+      expect(await readFile(malformed, "utf8")).toBe(content);
+      expect(await readFile(secondSkill, "utf8")).toContain(
+        "disable-model-invocation: false",
+      );
+      expect(reload).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("reports invalid pack skills without preventing changes to valid skills", async () => {
     await writeFile(
@@ -288,30 +288,31 @@ describe("pack-first skill invocation", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it.each([
-    "pack",
-    "skills",
-  ])("cancels at the %s selection without writing or reloading", async (stage) => {
-    let step = 0;
-    const custom = vi.fn(
-      (factory: Factory) =>
-        new Promise<unknown>((done) => {
-          const component = factory(tui, theme, {}, done);
-          if (step++ === 0 && stage === "skills") component.handleInput?.("\r");
-          else {
-            if (stage === "skills") component.handleInput?.(" ");
-            component.handleInput?.("\u001b");
-          }
-        }),
-    );
-    await commands()
-      .find(([name]) => name === "resource:pack:skill")![1]
-      .handler("invocation", context(custom));
-    expect(await readFile(firstSkill, "utf8")).toBe(original);
-    expect(await readFile(secondSkill, "utf8")).toBe(disabled);
-    expect(await readFile(otherSkill, "utf8")).toBe(original);
-    expect(reload).not.toHaveBeenCalled();
-  });
+  it.each(["pack", "skills"])(
+    "cancels at the %s selection without writing or reloading",
+    async (stage) => {
+      let step = 0;
+      const custom = vi.fn(
+        (factory: Factory) =>
+          new Promise<unknown>((done) => {
+            const component = factory(tui, theme, {}, done);
+            if (step++ === 0 && stage === "skills")
+              component.handleInput?.("\r");
+            else {
+              if (stage === "skills") component.handleInput?.(" ");
+              component.handleInput?.("\u001b");
+            }
+          }),
+      );
+      await commands()
+        .find(([name]) => name === "resource:pack:skill")![1]
+        .handler("invocation", context(custom));
+      expect(await readFile(firstSkill, "utf8")).toBe(original);
+      expect(await readFile(secondSkill, "utf8")).toBe(disabled);
+      expect(await readFile(otherSkill, "utf8")).toBe(original);
+      expect(reload).not.toHaveBeenCalled();
+    },
+  );
 
   it("reports a missing pack store without opening the selector", async () => {
     await rm(join(home.path, ".pi", "packs"), { recursive: true });
@@ -342,22 +343,21 @@ describe("pack-first skill invocation", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it.each([
-    "rpc",
-    "json",
-    "print",
-  ])("requires TUI mode before selecting a pack in %s", async (mode) => {
-    const custom = vi.fn();
-    await commands()
-      .find(([name]) => name === "resource:pack:skill")![1]
-      .handler("invocation", context(custom, mode));
-    expect(custom).not.toHaveBeenCalled();
-    expect(notify).toHaveBeenCalledWith(
-      "Skill invocation settings require TUI mode",
-      "error",
-    );
-    expect(reload).not.toHaveBeenCalled();
-  });
+  it.each(["rpc", "json", "print"])(
+    "requires TUI mode before selecting a pack in %s",
+    async (mode) => {
+      const custom = vi.fn();
+      await commands()
+        .find(([name]) => name === "resource:pack:skill")![1]
+        .handler("invocation", context(custom, mode));
+      expect(custom).not.toHaveBeenCalled();
+      expect(notify).toHaveBeenCalledWith(
+        "Skill invocation settings require TUI mode",
+        "error",
+      );
+      expect(reload).not.toHaveBeenCalled();
+    },
+  );
 
   it("selects an unloaded pack before toggling only its skills and reloading once", async () => {
     let step = 0;

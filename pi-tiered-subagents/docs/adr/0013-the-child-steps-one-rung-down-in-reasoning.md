@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-10-26
 supersedes: 0008 — for the case where the child runs on its own model
@@ -14,7 +15,7 @@ that is strictly below the parent's effort** — not a fixed medium.
 
 [0008](0008-the-reasoning-level-follows-the-model.md) implemented the automatic
 acceptance: medium, then low, then the lowest supported non-off level. It read
-the parent's effort only in one case — when the parent's *model* was retained —
+the parent's effort only in one case — when the parent's _model_ was retained —
 because there the obvious default could silently raise the effort.
 
 That left a gap in every other case. A child routed onto a lower model took the
@@ -33,7 +34,7 @@ The second fact is that Pi reports supported levels **per model, as a
 gapped array**: `["low", "high", "max"]` for 55 models in the shipped
 catalogue, `["medium", "xhigh"]` for one, `["off", "high"]` for 58,
 `["max"]` alone for two. "One step down" therefore cannot be arithmetic on a
-fixed index; the next rung is defined by the *child model's* array.
+fixed index; the next rung is defined by the _child model's_ array.
 
 ## Decision
 
@@ -45,7 +46,7 @@ fixed index; the next rung is defined by the *child model's* array.
   `max → high → low` on `["low", "high", "max"]`.
 - Where the model has no rung below, the child lands on that model's floor. If
   the floor is the parent's own effort, the launch note says the effort stands.
-  If the model's floor is *above* the parent's effort, the launch note says the
+  If the model's floor is _above_ the parent's effort, the launch note says the
   model has no lower rung — the one case where "lower" cannot be honoured, and
   it is reported rather than hidden.
 - With no parent effort to step down from — a standalone or programmatic launch
@@ -53,7 +54,7 @@ fixed index; the next rung is defined by the *child model's* array.
   non-off level**. There is nothing to be lower than.
 - An explicit request or definition level still wins outright, and a level the
   model cannot express is still clamped with Pi's own `clampThinkingLevel`.
-  A model that does not reason is still valid and reports *not applicable*.
+  A model that does not reason is still valid and reports _not applicable_.
 - The derivation lives in [`src/thinking/levels.ts`](../../src/thinking/levels.ts)
   as two pure functions: `levelBelow` (strict) and `stepDown` (with the floor
   policy). `resolveThinking` remains the only place a launch's level is decided.

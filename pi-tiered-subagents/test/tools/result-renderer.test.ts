@@ -318,11 +318,12 @@ describe("renderStatusIcon", () => {
     ["running", "[dim:\u25CD]"],
   ];
 
-  it.each(
-    cases,
-  )("renders %s with its own glyph and colour", (status, expected) => {
-    expect(renderStatusIcon(status, theme)).toBe(expected);
-  });
+  it.each(cases)(
+    "renders %s with its own glyph and colour",
+    (status, expected) => {
+      expect(renderStatusIcon(status, theme)).toBe(expected);
+    },
+  );
 
   it("gives every status a distinct rendering except the two failure statuses", () => {
     const rendered = cases.map(([status]) => renderStatusIcon(status, theme));

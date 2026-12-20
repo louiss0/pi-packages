@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-10-22
 ---
@@ -30,7 +31,7 @@ upstream key untouched.
 
 ## Consequences
 
-- A consumer that wants *this* runtime's service must import
+- A consumer that wants _this_ runtime's service must import
   `@code-fixer-23/pi-tiered-subagents` and read the service from there.
 - The event channels (`subagents:started` and friends) keep their inherited
   names; they are namespaced by the session's event bus rather than by the

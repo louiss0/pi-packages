@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-10-22
 ---
@@ -12,7 +13,7 @@ that only read run alongside it.
 ## Context
 
 The specification asks for serialization "within a shared workspace", and it
-is explicit about what the rule is *not*: it is not a sandbox, it does not
+is explicit about what the rule is _not_: it is not a sandbox, it does not
 coordinate the parent's own edits, and it does not give a reader a
 consistent snapshot while a writer works. It is a scheduling rule between
 this runtime's children.
@@ -22,7 +23,7 @@ Two questions had to be answered before the code could be written.
 **What decides whether a child may change files?** Not its role. A worker
 whose definition was narrowed to reading changes nothing, and a reviewer
 handed a shell changes everything — so the classification follows the child's
-*effective* tools, the ones it will really have after its definition's
+_effective_ tools, the ones it will really have after its definition's
 override. The tools are resolved once, at the request, and the names travel
 with the child: the runtime and the child cannot disagree about what the
 child may do.
@@ -35,7 +36,7 @@ knows to be read-only (the local readers and the web search) count as
 read-only, and everything else — a shell, an editor, an extension's own tool —
 takes the exclusive slot.
 
-A third question was about *when* the rule applies. The concurrency limit
+A third question was about _when_ the rule applies. The concurrency limit
 governs background runs, and a foreground run deliberately bypasses it: it
 blocks the parent anyway. The workspace slot is not the same kind of rule. A
 foreground child that may change files competes for the same files as a

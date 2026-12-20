@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-10-22
 ---
@@ -9,7 +10,7 @@ Every launch runs in the background unless the request says otherwise.
 
 ## Context
 
-Upstream's tool door defaulted to the *foreground*: a request that named no
+Upstream's tool door defaulted to the _foreground_: a request that named no
 mode ran the child in the parent's turn and returned its result. Only the
 programmatic service defaulted to the background.
 

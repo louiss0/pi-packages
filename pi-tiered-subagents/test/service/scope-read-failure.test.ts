@@ -66,39 +66,45 @@ it("keeps a genuinely missing optional scope usable", async () => {
 it.each([
   ["async", loadDefinitionScopeAsync],
   ["sync", loadDefinitionScope],
-] as const)("rejects an unreadable override through the %s loader without blocking other agents", async (_mode, load) => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-file-failure-"));
-  try {
-    const path = join(dir, "explore.md");
-    await mkdir(path);
-    const project = await load(dir);
-    const h = await createSubagentsHarness({
-      scopes: () => ({
-        global: { definitions: [], errors: [] },
-        project,
-      }),
-    });
+] as const)(
+  "rejects an unreadable override through the %s loader without blocking other agents",
+  async (_mode, load) => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-file-failure-"));
     try {
-      const outcome = await h.service.launch("explore", "unreadable override");
-      expect(outcome).toMatchObject({
-        kind: "rejected",
-        reason: "configuration",
+      const path = join(dir, "explore.md");
+      await mkdir(path);
+      const project = await load(dir);
+      const h = await createSubagentsHarness({
+        scopes: () => ({
+          global: { definitions: [], errors: [] },
+          project,
+        }),
       });
-      if (outcome.kind !== "rejected")
-        throw new Error("unreadable override was accepted");
-      expect(outcome.message).toContain(path);
-      expect(h.service.listAgents()).toEqual([]);
-      expect(h.children.children).toHaveLength(0);
-      expect((await h.service.launch("reviewer", "unrelated role")).kind).toBe(
-        "accepted",
-      );
-      const child = await h.children.childBorn(0);
-      (await child.runStarted(0)).settle();
-      await h.service.waitForAll();
+      try {
+        const outcome = await h.service.launch(
+          "explore",
+          "unreadable override",
+        );
+        expect(outcome).toMatchObject({
+          kind: "rejected",
+          reason: "configuration",
+        });
+        if (outcome.kind !== "rejected")
+          throw new Error("unreadable override was accepted");
+        expect(outcome.message).toContain(path);
+        expect(h.service.listAgents()).toEqual([]);
+        expect(h.children.children).toHaveLength(0);
+        expect(
+          (await h.service.launch("reviewer", "unrelated role")).kind,
+        ).toBe("accepted");
+        const child = await h.children.childBorn(0);
+        (await child.runStarted(0)).settle();
+        await h.service.waitForAll();
+      } finally {
+        await h.dispose();
+      }
     } finally {
-      await h.dispose();
+      await rm(dir, { recursive: true, force: true });
     }
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
+  },
+);

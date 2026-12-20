@@ -38,15 +38,15 @@ describe("tokenizePromptInput", () => {
     { text: "/release line1\nline2", passedArguments: ["line1", "line2"] },
   ];
 
-  it.for(delimiterCases)("uses whitespace as the only argument delimiter", ({
-    text,
-    passedArguments,
-  }) => {
-    expect(tokenizePromptInput(text)).toEqual({
-      commandName: "release",
-      passedArguments,
-    });
-  });
+  it.for(delimiterCases)(
+    "uses whitespace as the only argument delimiter",
+    ({ text, passedArguments }) => {
+      expect(tokenizePromptInput(text)).toEqual({
+        commandName: "release",
+        passedArguments,
+      });
+    },
+  );
 });
 
 describe("validatePromptArguments", () => {
@@ -119,21 +119,19 @@ describe("validatePromptArguments", () => {
     },
   ];
 
-  it.each(placeholderVariations)("validates placeholder variations", ({
-    passedArguments,
-    promptArguments,
-    placeholders,
-    expected,
-  }) => {
-    expect(
-      validatePromptArguments({
-        commandName: "release",
-        passedArguments,
-        promptArguments,
-        placeholders,
-      }),
-    ).toBe(expected);
-  });
+  it.each(placeholderVariations)(
+    "validates placeholder variations",
+    ({ passedArguments, promptArguments, placeholders, expected }) => {
+      expect(
+        validatePromptArguments({
+          commandName: "release",
+          passedArguments,
+          promptArguments,
+          placeholders,
+        }),
+      ).toBe(expected);
+    },
+  );
 
   it("returns an error when placeholders require a missing argument", () => {
     expect(

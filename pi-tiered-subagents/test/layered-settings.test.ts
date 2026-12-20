@@ -134,17 +134,18 @@ describe("loadLayeredSettings", () => {
           writeFileSync(projectFile(), "also invalid {{{");
         },
       },
-    ])("returns {} and warns when the $layer file is malformed JSON", ({
-      writeMalformed,
-    }) => {
-      writeMalformed();
-      const warnings = captureWarn(() => {
-        expect(load()).toEqual({});
-      });
-      expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toMatch(/\[test-pkg\]/);
-      expect(warnings[0]).toMatch(/Ignoring malformed settings/);
-    });
+    ])(
+      "returns {} and warns when the $layer file is malformed JSON",
+      ({ writeMalformed }) => {
+        writeMalformed();
+        const warnings = captureWarn(() => {
+          expect(load()).toEqual({});
+        });
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toMatch(/\[test-pkg\]/);
+        expect(warnings[0]).toMatch(/Ignoring malformed settings/);
+      },
+    );
 
     it("warns once per bad file (two malformed files → two warnings)", () => {
       writeFileSync(globalFile(), "bad1");

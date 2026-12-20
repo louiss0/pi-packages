@@ -61,37 +61,40 @@ describe("bash tool timeout", () => {
     vi.restoreAllMocks();
   });
 
-  it.each(
-    timeoutCases,
-  )("aborts the nushell process once the %i ms timeout elapses", async (timeoutMs) => {
-    expect(bashTool).toBeDefined();
-    const context = { cwd: process.cwd() } as ExtensionContext;
-    vi.useFakeTimers();
+  it.each(timeoutCases)(
+    "aborts the nushell process once the %i ms timeout elapses",
+    async (timeoutMs) => {
+      expect(bashTool).toBeDefined();
+      const context = { cwd: process.cwd() } as ExtensionContext;
+      vi.useFakeTimers();
 
-    const execution = bashTool!.execute(
-      "timeout-check",
-      { command: "nx build --skip-nx-cache", timeout: timeoutMs / 1000 },
-      undefined,
-      undefined,
-      context,
-    );
+      const execution = bashTool!.execute(
+        "timeout-check",
+        { command: "nx build --skip-nx-cache", timeout: timeoutMs / 1000 },
+        undefined,
+        undefined,
+        context,
+      );
 
-    expect(vi.getTimerCount()).toBe(1);
+      expect(vi.getTimerCount()).toBe(1);
 
-    await vi.advanceTimersByTimeAsync(timeoutMs - 1);
-    expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(timeoutMs - 1);
+      expect(vi.getTimerCount()).toBe(1);
 
-    await vi.advanceTimersByTimeAsync(1);
-    expect(spawn).toHaveBeenLastCalledWith(
-      "taskkill",
-      ["/pid", String(nushellChild.pid), "/t", "/f"],
-      expect.objectContaining({ windowsHide: true }),
-    );
+      await vi.advanceTimersByTimeAsync(1);
+      expect(spawn).toHaveBeenLastCalledWith(
+        "taskkill",
+        ["/pid", String(nushellChild.pid), "/t", "/f"],
+        expect.objectContaining({ windowsHide: true }),
+      );
 
-    nushellChild.emit("close", null);
-    const result = await execution;
+      nushellChild.emit("close", null);
+      const result = await execution;
 
-    expect(result.isError).toBe(true);
-    expect((result.details as BashToolDetails | undefined)?.killed).toBe(true);
-  });
+      expect(result.isError).toBe(true);
+      expect((result.details as BashToolDetails | undefined)?.killed).toBe(
+        true,
+      );
+    },
+  );
 });

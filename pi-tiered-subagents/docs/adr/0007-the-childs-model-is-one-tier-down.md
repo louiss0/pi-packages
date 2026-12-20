@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-10-22
 ---
@@ -23,7 +24,7 @@ The alternative is a heuristic: find a model with a similar name, or the
 cheapest one available. Both answer a question nobody asked. "sonnet" means
 three different models depending on the provider; the cheapest model in the
 registry may be a model the parent was never near. A name that resolves to
-*something* is not the same as a model that was chosen.
+_something_ is not the same as a model that was chosen.
 
 The specification is unambiguous: explicit choices are exact
 (`provider/modelId`), automatic routing is a step down a declared ladder, an
@@ -34,8 +35,8 @@ Two questions had to be answered before the code could be written.
 
 **What is a tier?** The families disagree: `gpt-6.1-sol` puts the version
 before the tier, `claude-opus-5` puts the line first, `kimi-k2.6` glues a
-letter to the version, and `MiniMax-M2.7` capitalizes. So the *structure* of a
-name is read by a strategy — one per family — and the *ladder* is data: the
+letter to the version, and `MiniMax-M2.7` capitalizes. So the _structure_ of a
+name is read by a strategy — one per family — and the _ladder_ is data: the
 versions a family has, the tiers of each version, the concrete ids of each
 tier, and the rungs a tier may cross to.
 

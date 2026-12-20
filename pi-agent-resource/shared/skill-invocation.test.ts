@@ -10,11 +10,14 @@ describe("skill model invocation Markdown updates", () => {
     "---\ndisable-model-invocation: true\ndisable-model-invocation: false\n---\nBody",
     "---\ndisable-model-invocation: [true]\n---\nBody",
     "---\ndisable-model-invocation: &flag true\nmetadata:\n  other-control: *flag\n---\nBody",
-  ])("refuses malformed skill metadata rather than rewriting it: %s", (original) => {
-    expect(() => setSkillModelInvocationDisabled(original, true)).toThrow(
-      /frontmatter/i,
-    );
-  });
+  ])(
+    "refuses malformed skill metadata rather than rewriting it: %s",
+    (original) => {
+      expect(() => setSkillModelInvocationDisabled(original, true)).toThrow(
+        /frontmatter/i,
+      );
+    },
+  );
   it("preserves an indented root mapping when adding the flag", () => {
     const original =
       "---\n  name: review\n  description: Review code\n---\nBody";

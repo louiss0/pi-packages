@@ -18,26 +18,26 @@ const NOTICE = "\n\n---\nChanges saved to branch `pi-agent-10`.";
 
 describe("CompositeSubagentObserver", () => {
   describe("fan-out", () => {
-    it.each([
-      "initial",
-      "resume",
-    ] as const)("forwards onSubagentRunStarted for the %s run to every delegate", (kind) => {
-      const a = makeDelegate();
-      const b = makeDelegate();
-      const composite = new CompositeSubagentObserver([a, b]);
-      const record = createTestSubagent({ id: "agent-1" });
+    it.each(["initial", "resume"] as const)(
+      "forwards onSubagentRunStarted for the %s run to every delegate",
+      (kind) => {
+        const a = makeDelegate();
+        const b = makeDelegate();
+        const composite = new CompositeSubagentObserver([a, b]);
+        const record = createTestSubagent({ id: "agent-1" });
 
-      composite.onSubagentRunStarted(record, kind);
+        composite.onSubagentRunStarted(record, kind);
 
-      expect(a.onSubagentRunStarted).toHaveBeenCalledExactlyOnceWith(
-        record,
-        kind,
-      );
-      expect(b.onSubagentRunStarted).toHaveBeenCalledExactlyOnceWith(
-        record,
-        kind,
-      );
-    });
+        expect(a.onSubagentRunStarted).toHaveBeenCalledExactlyOnceWith(
+          record,
+          kind,
+        );
+        expect(b.onSubagentRunStarted).toHaveBeenCalledExactlyOnceWith(
+          record,
+          kind,
+        );
+      },
+    );
 
     it("forwards onSubagentCreated to every delegate with the record", () => {
       const a = makeDelegate();
@@ -51,26 +51,26 @@ describe("CompositeSubagentObserver", () => {
       expect(b.onSubagentCreated).toHaveBeenCalledExactlyOnceWith(record);
     });
 
-    it.each([
-      "initial",
-      "resume",
-    ] as const)("forwards onSubagentRunFinished for the %s run to every delegate", (kind) => {
-      const a = makeDelegate();
-      const b = makeDelegate();
-      const composite = new CompositeSubagentObserver([a, b]);
-      const record = createTestSubagent({ id: "agent-3" });
+    it.each(["initial", "resume"] as const)(
+      "forwards onSubagentRunFinished for the %s run to every delegate",
+      (kind) => {
+        const a = makeDelegate();
+        const b = makeDelegate();
+        const composite = new CompositeSubagentObserver([a, b]);
+        const record = createTestSubagent({ id: "agent-3" });
 
-      composite.onSubagentRunFinished(record, kind);
+        composite.onSubagentRunFinished(record, kind);
 
-      expect(a.onSubagentRunFinished).toHaveBeenCalledExactlyOnceWith(
-        record,
-        kind,
-      );
-      expect(b.onSubagentRunFinished).toHaveBeenCalledExactlyOnceWith(
-        record,
-        kind,
-      );
-    });
+        expect(a.onSubagentRunFinished).toHaveBeenCalledExactlyOnceWith(
+          record,
+          kind,
+        );
+        expect(b.onSubagentRunFinished).toHaveBeenCalledExactlyOnceWith(
+          record,
+          kind,
+        );
+      },
+    );
 
     it("forwards onSubagentCompacted to every delegate with record and info", () => {
       const a = makeDelegate();

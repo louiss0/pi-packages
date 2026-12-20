@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-11-22
 supersedes: the exact-version boundary of 0015 for automatic routing

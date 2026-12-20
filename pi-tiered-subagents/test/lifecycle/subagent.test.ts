@@ -2219,42 +2219,43 @@ describe("Subagent", () => {
   });
 
   describe("a run's mode", () => {
-    it.for([
-      true,
-      false,
-    ])("a record with no run yet reads the spawn's mode (background: %s)", (isBackground) => {
-      expect(makeSubagent({ isBackground }).isBackground).toBe(isBackground);
-    });
+    it.for([true, false])(
+      "a record with no run yet reads the spawn's mode (background: %s)",
+      (isBackground) => {
+        expect(makeSubagent({ isBackground }).isBackground).toBe(isBackground);
+      },
+    );
 
-    it.for([
-      true,
-      false,
-    ])("the initial run takes the spawn's mode (background: %s)", async (isBackground) => {
-      const agent = createRunnableAgent({ isBackground });
-      await agent.run();
-      expect(agent.isBackground).toBe(isBackground);
-    });
+    it.for([true, false])(
+      "the initial run takes the spawn's mode (background: %s)",
+      async (isBackground) => {
+        const agent = createRunnableAgent({ isBackground });
+        await agent.run();
+        expect(agent.isBackground).toBe(isBackground);
+      },
+    );
 
     it.for([
       { spawned: "foreground", background: true },
       { spawned: "background", background: false },
-    ])("a resume of an agent spawned in the $spawned takes the mode it starts with (background: $background)", async ({
-      background,
-    }) => {
-      const { agent, stub } = createResumableAgent({
-        isBackground: !background,
-      });
-      const turnLoop = Promise.withResolvers<TurnLoopResult>();
-      stub.runTurnLoop.mockReturnValue(turnLoop.promise);
+    ])(
+      "a resume of an agent spawned in the $spawned takes the mode it starts with (background: $background)",
+      async ({ background }) => {
+        const { agent, stub } = createResumableAgent({
+          isBackground: !background,
+        });
+        const turnLoop = Promise.withResolvers<TurnLoopResult>();
+        stub.runTurnLoop.mockReturnValue(turnLoop.promise);
 
-      const resumed = agent.resume("continue", { background });
-      expect(agent.isBackground).toBe(background);
+        const resumed = agent.resume("continue", { background });
+        expect(agent.isBackground).toBe(background);
 
-      turnLoop.resolve(turnLoopResult({ responseText: "done" }));
-      await resumed;
-      expect(agent.status).toBe("completed");
-      expect(agent.isBackground).toBe(background);
-    });
+        turnLoop.resolve(turnLoopResult({ responseText: "done" }));
+        await resumed;
+        expect(agent.status).toBe("completed");
+        expect(agent.isBackground).toBe(background);
+      },
+    );
   });
 
   describe("a run's start", () => {
@@ -2828,64 +2829,64 @@ describe("Subagent", () => {
     });
   });
 
-  describe.each(RUN_KIND_DRIVERS)("the $kind run's terminal rules", ({
-    kind,
-    runToOutcome: run,
-  }) => {
-    it("disposes the workspace of a completed run that asked nothing, folding in the addendum", async () => {
-      const { agent, workspace } = await run({ responseText: "Done." });
-      expect(agent.status).toBe("completed");
-      expect(workspace.dispose).toHaveBeenCalledExactlyOnceWith({
-        status: "completed",
-        description: "run test",
+  describe.each(RUN_KIND_DRIVERS)(
+    "the $kind run's terminal rules",
+    ({ kind, runToOutcome: run }) => {
+      it("disposes the workspace of a completed run that asked nothing, folding in the addendum", async () => {
+        const { agent, workspace } = await run({ responseText: "Done." });
+        expect(agent.status).toBe("completed");
+        expect(workspace.dispose).toHaveBeenCalledExactlyOnceWith({
+          status: "completed",
+          description: "run test",
+        });
+        expect(agent.result).toBe(`Done.${ADDENDUM}`);
       });
-      expect(agent.result).toBe(`Done.${ADDENDUM}`);
-    });
 
-    it("holds the workspace of a completed run that declared a question", async () => {
-      const { agent, workspace } = await run({
-        responseText: "Partway.",
-        question: "And the fallback?",
+      it("holds the workspace of a completed run that declared a question", async () => {
+        const { agent, workspace } = await run({
+          responseText: "Partway.",
+          question: "And the fallback?",
+        });
+        expect(agent.status).toBe("completed");
+        expect(workspace.dispose).not.toHaveBeenCalled();
+        expect(agent.pendingQuestion).toBe("And the fallback?");
+        expect(agent.resumeRefusal).toBeUndefined();
+        expect(agent.result).toBe("Partway.");
       });
-      expect(agent.status).toBe("completed");
-      expect(workspace.dispose).not.toHaveBeenCalled();
-      expect(agent.pendingQuestion).toBe("And the fallback?");
-      expect(agent.resumeRefusal).toBeUndefined();
-      expect(agent.result).toBe("Partway.");
-    });
 
-    it("holds the workspace of a run that declared a question", async () => {
-      const { agent, workspace } = await run({
-        responseText: "Partway.",
-        question: "And the fallback?",
+      it("holds the workspace of a run that declared a question", async () => {
+        const { agent, workspace } = await run({
+          responseText: "Partway.",
+          question: "And the fallback?",
+        });
+        expect(agent.status).toBe("completed");
+        expect(workspace.dispose).not.toHaveBeenCalled();
+        expect(agent.resumeRefusal).toBeUndefined();
+        expect(agent.result).toBe("Partway.");
       });
-      expect(agent.status).toBe("completed");
-      expect(workspace.dispose).not.toHaveBeenCalled();
-      expect(agent.resumeRefusal).toBeUndefined();
-      expect(agent.result).toBe("Partway.");
-    });
 
-    it("disposes as error when the run failed, dropping the question", async () => {
-      const { agent, workspace } = await run({
-        question: "And the fallback?",
-        error: new Error("boom"),
+      it("disposes as error when the run failed, dropping the question", async () => {
+        const { agent, workspace } = await run({
+          question: "And the fallback?",
+          error: new Error("boom"),
+        });
+        expect(agent.status).toBe("error");
+        expect(workspace.dispose).toHaveBeenCalledExactlyOnceWith({
+          status: "error",
+          description: "run test",
+        });
+        expect(agent.pendingQuestion).toBeUndefined();
+        expect(agent.workspaceNotice).toBe(ADDENDUM);
       });
-      expect(agent.status).toBe("error");
-      expect(workspace.dispose).toHaveBeenCalledExactlyOnceWith({
-        status: "error",
-        description: "run test",
-      });
-      expect(agent.pendingQuestion).toBeUndefined();
-      expect(agent.workspaceNotice).toBe(ADDENDUM);
-    });
 
-    it("tells the observer the run finished, with its kind", async () => {
-      const onRunFinished = vi.fn();
-      const { agent } = await run({
-        responseText: "Done.",
-        observer: { onRunFinished },
+      it("tells the observer the run finished, with its kind", async () => {
+        const onRunFinished = vi.fn();
+        const { agent } = await run({
+          responseText: "Done.",
+          observer: { onRunFinished },
+        });
+        expect(onRunFinished).toHaveBeenLastCalledWith(agent, kind);
       });
-      expect(onRunFinished).toHaveBeenLastCalledWith(agent, kind);
-    });
-  });
+    },
+  );
 });

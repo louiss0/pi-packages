@@ -150,12 +150,12 @@ const includePrompts = new ConfirmationBox(
 
 The visual style of the choice indicator is controlled by `itemChoiceStyle`:
 
-| Style | Unselected | Selected |
-|-------|-----------|----------|
-| `checkbox` (default) | `[ ]` | `[x]` |
-| `radio` | `( )` | `(*)` |
-| `dot` | `○` | `●` |
-| `diamond` | `◇` | `◆` |
+| Style                | Unselected | Selected |
+| -------------------- | ---------- | -------- |
+| `checkbox` (default) | `[ ]`      | `[x]`    |
+| `radio`              | `( )`      | `(*)`    |
+| `dot`                | `○`        | `●`      |
+| `diamond`            | `◇`        | `◆`      |
 
 Arguments:
 
@@ -336,14 +336,20 @@ class RatingField extends Container implements FormComponent {
     this.addChild(this.#errorText);
   }
 
-  get value() { return this.#rating; }
+  get value() {
+    return this.#rating;
+  }
 
   setFocused(focused: boolean) {
     this.#labelText.setText(focused ? `› ${this.name}` : `  ${this.name}`);
   }
 
-  setError(messages: string[]) { this.#errorText.setText(messages.join("\n")); }
-  clearError() { this.#errorText.setText(""); }
+  setError(messages: string[]) {
+    this.#errorText.setText(messages.join("\n"));
+  }
+  clearError() {
+    this.#errorText.setText("");
+  }
 
   handleInput(data: string) {
     const digit = parseInt(data);
@@ -355,10 +361,18 @@ class RatingField extends Container implements FormComponent {
 ## Usage example
 
 ```ts
-import { ConfirmationBox, Form, LabelledInput } from "@code-fixer-23/pi-form-components";
+import {
+  ConfirmationBox,
+  Form,
+  LabelledInput,
+} from "@code-fixer-23/pi-form-components";
 
 const name = new LabelledInput("name", theme);
-const confirm = new ConfirmationBox("publishNow", theme, "Publish immediately?");
+const confirm = new ConfirmationBox(
+  "publishNow",
+  theme,
+  "Publish immediately?",
+);
 
 const form = new Form(
   {

@@ -188,34 +188,34 @@ describe("skill invocation command", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    "malformed",
-    "unreadable",
-  ])("reports and skips a %s skill without blocking the other scope", async (failure) => {
-    if (failure === "malformed")
-      await writeFile(globalPath, "---\nname: [\n---\nBody");
-    else await rm(globalPath);
-    const custom = vi.fn(
-      (factory: Factory) =>
-        new Promise<string[] | null>((done) => {
-          const component = factory(tui, theme, {}, done);
-          const rendered = component.render(120).join("\n");
-          expect(rendered).toContain("review (local)");
-          expect(rendered).not.toContain("review (global)");
-          component.handleInput?.(" ");
-          component.handleInput?.("\r");
-        }),
-    );
-    await command().handler("", context(custom));
-    expect(notify).toHaveBeenCalledWith(
-      expect.stringContaining(`Cannot edit skill ${globalPath}`),
-      "error",
-    );
-    expect(await readFile(localPath, "utf8")).toContain(
-      "disable-model-invocation: false",
-    );
-    expect(reload).toHaveBeenCalledTimes(1);
-  });
+  it.each(["malformed", "unreadable"])(
+    "reports and skips a %s skill without blocking the other scope",
+    async (failure) => {
+      if (failure === "malformed")
+        await writeFile(globalPath, "---\nname: [\n---\nBody");
+      else await rm(globalPath);
+      const custom = vi.fn(
+        (factory: Factory) =>
+          new Promise<string[] | null>((done) => {
+            const component = factory(tui, theme, {}, done);
+            const rendered = component.render(120).join("\n");
+            expect(rendered).toContain("review (local)");
+            expect(rendered).not.toContain("review (global)");
+            component.handleInput?.(" ");
+            component.handleInput?.("\r");
+          }),
+      );
+      await command().handler("", context(custom));
+      expect(notify).toHaveBeenCalledWith(
+        expect.stringContaining(`Cannot edit skill ${globalPath}`),
+        "error",
+      );
+      expect(await readFile(localPath, "utf8")).toContain(
+        "disable-model-invocation: false",
+      );
+      expect(reload).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("discards staged toggles on Esc without reloading or writing", async () => {
     const custom = vi.fn(
@@ -254,21 +254,20 @@ describe("skill invocation command", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it.each([
-    "rpc",
-    "json",
-    "print",
-  ])("requires TUI mode instead of changing skills in %s mode", async (mode) => {
-    const custom = vi.fn();
-    await command().handler("", context(custom, mode));
-    expect(custom).not.toHaveBeenCalled();
-    expect(reload).not.toHaveBeenCalled();
-    expect(notify).toHaveBeenCalledWith(
-      "Skill invocation settings require TUI mode",
-      "error",
-    );
-    expect(await readFile(globalPath, "utf8")).toBe(globalContent);
-  });
+  it.each(["rpc", "json", "print"])(
+    "requires TUI mode instead of changing skills in %s mode",
+    async (mode) => {
+      const custom = vi.fn();
+      await command().handler("", context(custom, mode));
+      expect(custom).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+      expect(notify).toHaveBeenCalledWith(
+        "Skill invocation settings require TUI mode",
+        "error",
+      );
+      expect(await readFile(globalPath, "utf8")).toBe(globalContent);
+    },
+  );
 
   it("shows global and local skills in a preselected pi-form-components list, saves both directions and reloads once", async () => {
     const custom = vi.fn(

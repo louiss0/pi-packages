@@ -258,18 +258,21 @@ describe("agent Markdown fixtures and preservation", () => {
   it.each([
     ["tintin", tintinFixture],
     ["nico", nicoFixture],
-  ] as const)("roundtrips full %s frontmatter without defaults or prompt rewriting", (runtime, fixture) => {
-    const body =
-      "\r\n# Specialist\r\n\r\n---\r\nname: this is prompt content\r\n```yaml\r\n---\r\n```\r\n  trailing spaces  \r\n";
-    expect(validateAgentFrontmatter(runtime, fixture)).toEqual([]);
-    const original = structuredClone(fixture);
-    const rendered = renderAgentMarkdown(runtime, fixture, body);
-    expect(parseAgentMarkdown(runtime, rendered)).toEqual({
-      frontmatter: fixture,
-      body,
-    });
-    expect(fixture).toEqual(original);
-  });
+  ] as const)(
+    "roundtrips full %s frontmatter without defaults or prompt rewriting",
+    (runtime, fixture) => {
+      const body =
+        "\r\n# Specialist\r\n\r\n---\r\nname: this is prompt content\r\n```yaml\r\n---\r\n```\r\n  trailing spaces  \r\n";
+      expect(validateAgentFrontmatter(runtime, fixture)).toEqual([]);
+      const original = structuredClone(fixture);
+      const rendered = renderAgentMarkdown(runtime, fixture, body);
+      expect(parseAgentMarkdown(runtime, rendered)).toEqual({
+        frontmatter: fixture,
+        body,
+      });
+      expect(fixture).toEqual(original);
+    },
+  );
   it("parses the Nico documentation frontmatter example", () => {
     const parsed = parseAgentMarkdown(
       "nico",
@@ -351,12 +354,15 @@ max_turns: 30`),
     "---not-a-fence\n",
     "  ---\n",
     "\uFEFFPrompt\r\n",
-  ])("does not strip Markdown without an opening frontmatter fence: %j", (body) => {
-    expect(parseAgentMarkdown("tintin", body)).toEqual({
-      frontmatter: {},
-      body,
-    });
-  });
+  ])(
+    "does not strip Markdown without an opening frontmatter fence: %j",
+    (body) => {
+      expect(parseAgentMarkdown("tintin", body)).toEqual({
+        frontmatter: {},
+        body,
+      });
+    },
+  );
   it("supports empty blocks and a closing fence at EOF", () => {
     expect(parseAgentMarkdown("tintin", "---\n# comment\n---")).toEqual({
       frontmatter: {},
@@ -418,19 +424,22 @@ max_turns: 30`),
     "none",
     "all",
     ["reviewer"],
-  ] satisfies AgentValue[])("retains Tintin inheritance value %j verbatim", (extensions) => {
-    const frontmatter = {
-      extensions,
-      skills: extensions,
-      allowed_subagents: extensions,
-    };
-    expect(
-      parseAgentMarkdown(
-        "tintin",
-        renderAgentMarkdown("tintin", frontmatter, ""),
-      ).frontmatter,
-    ).toEqual(frontmatter);
-  });
+  ] satisfies AgentValue[])(
+    "retains Tintin inheritance value %j verbatim",
+    (extensions) => {
+      const frontmatter = {
+        extensions,
+        skills: extensions,
+        allowed_subagents: extensions,
+      };
+      expect(
+        parseAgentMarkdown(
+          "tintin",
+          renderAgentMarkdown("tintin", frontmatter, ""),
+        ).frontmatter,
+      ).toEqual(frontmatter);
+    },
+  );
   it.each([
     null,
     "",
@@ -509,25 +518,22 @@ max_turns: 30`),
 });
 
 describe("strict parsing and diagnostics", () => {
-  it.each([
-    "---\nname: x",
-    "---\r\nname: x\r\n---not-a-fence",
-  ])("rejects missing closing fence", (input) => {
-    expect(() => parseAgentMarkdown("tintin", input)).toThrow(
-      /missing closing ---/,
-    );
-  });
-  it.each([
-    "[]",
-    "- name",
-    "42",
-    "null",
-    "true",
-  ])("rejects non-mapping YAML %j", (source) => {
-    expect(() => parseAgentMarkdown("tintin", markdown(source))).toThrow(
-      /mapping/,
-    );
-  });
+  it.each(["---\nname: x", "---\r\nname: x\r\n---not-a-fence"])(
+    "rejects missing closing fence",
+    (input) => {
+      expect(() => parseAgentMarkdown("tintin", input)).toThrow(
+        /missing closing ---/,
+      );
+    },
+  );
+  it.each(["[]", "- name", "42", "null", "true"])(
+    "rejects non-mapping YAML %j",
+    (source) => {
+      expect(() => parseAgentMarkdown("tintin", markdown(source))).toThrow(
+        /mapping/,
+      );
+    },
+  );
   it.each([
     "name: [unterminated",
     "name: x\nname: y",
@@ -535,11 +541,14 @@ describe("strict parsing and diagnostics", () => {
     "description: !custom text",
     "1: value",
     "? [a, b]\n: value",
-  ])("rejects malformed, duplicate, custom-tag, or non-string-key YAML %j", (source) => {
-    expect(() => parseAgentMarkdown("tintin", markdown(source))).toThrow(
-      /YAML|mapping keys/,
-    );
-  });
+  ])(
+    "rejects malformed, duplicate, custom-tag, or non-string-key YAML %j",
+    (source) => {
+      expect(() => parseAgentMarkdown("tintin", markdown(source))).toThrow(
+        /YAML|mapping keys/,
+      );
+    },
+  );
   it("rejects cycles and non-finite numbers even inside arbitrary options", () => {
     for (const options of [
       "&cycle {child: *cycle}",
@@ -556,22 +565,23 @@ describe("strict parsing and diagnostics", () => {
       ).toThrow(/cyclic|finite/);
     }
   });
-  it.each([
-    "tintin",
-    "nico",
-  ] as const)("refuses unknown keys in %s parse, validation, and render", (runtime) => {
-    const frontmatter = fm(runtime, { unknown: true });
-    expect(validateAgentFrontmatter(runtime, frontmatter).join("\n")).toMatch(
-      /unknown.*structured editing/,
-    );
-    expect(() => renderAgentMarkdown(runtime, frontmatter, "")).toThrow(
-      /unknown/,
-    );
-    const known = runtime === "nico" ? "name: scout\ndescription: Recon\n" : "";
-    expect(() =>
-      parseAgentMarkdown(runtime, markdown(`${known}unknown: true`)),
-    ).toThrow(/unknown/);
-  });
+  it.each(["tintin", "nico"] as const)(
+    "refuses unknown keys in %s parse, validation, and render",
+    (runtime) => {
+      const frontmatter = fm(runtime, { unknown: true });
+      expect(validateAgentFrontmatter(runtime, frontmatter).join("\n")).toMatch(
+        /unknown.*structured editing/,
+      );
+      expect(() => renderAgentMarkdown(runtime, frontmatter, "")).toThrow(
+        /unknown/,
+      );
+      const known =
+        runtime === "nico" ? "name: scout\ndescription: Recon\n" : "";
+      expect(() =>
+        parseAgentMarkdown(runtime, markdown(`${known}unknown: true`)),
+      ).toThrow(/unknown/);
+    },
+  );
   it.each<AgentFrontmatter>([
     { memory: { scope: "project", path: "scout", mystery: "x" } },
     { runner: { type: "pi", surprise: false } },
@@ -656,31 +666,31 @@ describe("known field and compatibility validation", () => {
   ] as const)("validates %s field values: %j", (runtime, patch, message) => {
     expect(diagnostics(runtime, patch as AgentFrontmatter)).toContain(message);
   });
-  it.each([
-    "tintin",
-    "nico",
-  ] as const)("validates all thinking levels for %s without model/tool registry checks", (runtime) => {
-    for (const level of [
-      "off",
-      "minimal",
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max",
-    ]) {
-      expect(
-        validateAgentFrontmatter(
-          runtime,
-          fm(runtime, {
-            thinking: level,
-            model: "some-provider/new-id",
-            tools: "unknown_lazy_tool",
-          }),
-        ),
-      ).toEqual([]);
-    }
-  });
+  it.each(["tintin", "nico"] as const)(
+    "validates all thinking levels for %s without model/tool registry checks",
+    (runtime) => {
+      for (const level of [
+        "off",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+      ]) {
+        expect(
+          validateAgentFrontmatter(
+            runtime,
+            fm(runtime, {
+              thinking: level,
+              model: "some-provider/new-id",
+              tools: "unknown_lazy_tool",
+            }),
+          ),
+        ).toEqual([]);
+      }
+    },
+  );
   it("requires Nico name and description rather than creating loader-invisible definitions", () => {
     expect(validateAgentFrontmatter("nico", {}).join("\n")).toMatch(
       /name[\s\S]*description/,
@@ -737,9 +747,12 @@ describe("known field and compatibility validation", () => {
     "no",
     false,
     null,
-  ] satisfies AgentValue[])("accepts Tintin isolation spelling %j", (isolation) => {
-    expect(validateAgentFrontmatter("tintin", { isolation })).toEqual([]);
-  });
+  ] satisfies AgentValue[])(
+    "accepts Tintin isolation spelling %j",
+    (isolation) => {
+      expect(validateAgentFrontmatter("tintin", { isolation })).toEqual([]);
+    },
+  );
   it("validates extension exclusions without restricting tools/provider/path syntax", () => {
     expect(
       diagnostics("tintin", { exclude_extensions: "*, /abs/foo.ts" }),
@@ -820,12 +833,12 @@ describe("structured acceptance", () => {
       },
       "duplicate normalized",
     ],
-  ] satisfies [
-    AgentValue,
-    string,
-  ][])("checks acceptance policy %j", (acceptance, message) => {
-    expect(diagnostics("nico", { acceptance })).toContain(message);
-  });
+  ] satisfies [AgentValue, string][])(
+    "checks acceptance policy %j",
+    (acceptance, message) => {
+      expect(diagnostics("nico", { acceptance })).toContain(message);
+    },
+  );
   it("accepts scalar defaults, reasoned disable, and structured verified policies", () => {
     const policies: AgentValue[] = [
       "auto",
@@ -865,24 +878,25 @@ describe("structured acceptance", () => {
 });
 
 describe("runner, machine and launcher contracts", () => {
-  it.each([
-    ...Array.from({ length: 32 }, (_, code) => code),
-    0x7f,
-  ])("rejects ASCII control code %i in machine names", (code) => {
-    expect(
-      diagnostics("nico", { machine: `work${String.fromCharCode(code)}mac` }),
-    ).toMatch(/control characters/);
-  });
-  it.each([
-    0x20, 0x7e, 0x80,
-  ])("accepts non-control code %i in machine names", (code) => {
-    expect(
-      validateAgentFrontmatter(
-        "nico",
-        fm("nico", { machine: `work${String.fromCharCode(code)}mac` }),
-      ),
-    ).toEqual([]);
-  });
+  it.each([...Array.from({ length: 32 }, (_, code) => code), 0x7f])(
+    "rejects ASCII control code %i in machine names",
+    (code) => {
+      expect(
+        diagnostics("nico", { machine: `work${String.fromCharCode(code)}mac` }),
+      ).toMatch(/control characters/);
+    },
+  );
+  it.each([0x20, 0x7e, 0x80])(
+    "accepts non-control code %i in machine names",
+    (code) => {
+      expect(
+        validateAgentFrontmatter(
+          "nico",
+          fm("nico", { machine: `work${String.fromCharCode(code)}mac` }),
+        ),
+      ).toEqual([]);
+    },
+  );
   it.each([
     [{}, "runner.type"],
     [{ type: "unknown" }, "one of"],
@@ -914,12 +928,12 @@ describe("runner, machine and launcher contracts", () => {
       { type: "external-cli", command: "node", capabilities: { stop: false } },
       "unknown",
     ],
-  ] satisfies [
-    AgentValue,
-    string,
-  ][])("validates type-specific runner %j", (runner, message) => {
-    expect(diagnostics("nico", { runner })).toContain(message);
-  });
+  ] satisfies [AgentValue, string][])(
+    "validates type-specific runner %j",
+    (runner, message) => {
+      expect(diagnostics("nico", { runner })).toContain(message);
+    },
+  );
   it("accepts native, generic command, provider options and all documented code-owned adapters", () => {
     const runners: AgentValue[] = [
       { type: "pi" },

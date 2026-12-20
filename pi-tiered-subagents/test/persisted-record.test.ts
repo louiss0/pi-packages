@@ -193,15 +193,14 @@ describe("readPersistedRuns", () => {
       expect(readPersistedRuns([entry])).toStrictEqual([summary]);
     });
 
-    it.each([
-      Number.NaN,
-      Number.POSITIVE_INFINITY,
-      Number.NEGATIVE_INFINITY,
-    ])("rejects a non-finite start timestamp: %s", (startedAt) => {
-      expect(
-        readPersistedRuns([recordEntry(persistedRecord({ startedAt }))]),
-      ).toEqual([]);
-    });
+    it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+      "rejects a non-finite start timestamp: %s",
+      (startedAt) => {
+        expect(
+          readPersistedRuns([recordEntry(persistedRecord({ startedAt }))]),
+        ).toEqual([]);
+      },
+    );
 
     it("rejects a completion time earlier than its start", () => {
       expect(
@@ -219,15 +218,14 @@ describe("readPersistedRuns", () => {
       ).toStrictEqual([{ ...summary, completedAt: 1000 }]);
     });
 
-    it.each([
-      -1,
-      1.5,
-      Number.MAX_SAFE_INTEGER + 1,
-    ])("rejects a malformed tool-use count: %s", (toolUses) => {
-      expect(
-        readPersistedRuns([recordEntry(persistedRecord({ toolUses }))]),
-      ).toEqual([]);
-    });
+    it.each([-1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+      "rejects a malformed tool-use count: %s",
+      (toolUses) => {
+        expect(
+          readPersistedRuns([recordEntry(persistedRecord({ toolUses }))]),
+        ).toEqual([]);
+      },
+    );
 
     it("accepts zero tool uses", () => {
       expect(

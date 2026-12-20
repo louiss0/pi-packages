@@ -85,61 +85,61 @@ it("aborts a queued initial launch promptly without releasing another child's ca
   }
 });
 
-it.each([
-  "signal",
-  "abort",
-] as const)("settles a queued resume promptly when cancelled by %s without releasing another child's capacity", async (cancellation) => {
-  const h = await createSubagentsHarness({ concurrency: 1 });
-  try {
-    const first = await h.service.launch("explore", "finish A");
-    if (first.kind !== "accepted") throw new Error("A was refused");
-    const a = await h.children.childBorn(0);
-    (await a.runStarted(0)).settle("A done");
-    await h.service.waitForAll();
+it.each(["signal", "abort"] as const)(
+  "settles a queued resume promptly when cancelled by %s without releasing another child's capacity",
+  async (cancellation) => {
+    const h = await createSubagentsHarness({ concurrency: 1 });
+    try {
+      const first = await h.service.launch("explore", "finish A");
+      if (first.kind !== "accepted") throw new Error("A was refused");
+      const a = await h.children.childBorn(0);
+      (await a.runStarted(0)).settle("A done");
+      await h.service.waitForAll();
 
-    const holder = await h.service.launch("explore", "hold B");
-    if (holder.kind !== "accepted") throw new Error("B was refused");
-    const b = await h.children.childBorn(1);
-    const runningB = await b.runStarted(0);
+      const holder = await h.service.launch("explore", "hold B");
+      if (holder.kind !== "accepted") throw new Error("B was refused");
+      const b = await h.children.childBorn(1);
+      const runningB = await b.runStarted(0);
 
-    const controller = new AbortController();
-    const finished = vi.fn();
-    const resumed = h.service
-      .resume(
-        first.id,
-        "resume A",
-        cancellation === "signal" ? { signal: controller.signal } : {},
-      )
-      .then((result) => {
-        finished(result);
-        return result;
+      const controller = new AbortController();
+      const finished = vi.fn();
+      const resumed = h.service
+        .resume(
+          first.id,
+          "resume A",
+          cancellation === "signal" ? { signal: controller.signal } : {},
+        )
+        .then((result) => {
+          finished(result);
+          return result;
+        });
+      await vi.waitFor(() => {
+        expect(h.service.getRecord(first.id)?.status).toBe("queued");
       });
-    await vi.waitFor(() => {
-      expect(h.service.getRecord(first.id)?.status).toBe("queued");
-    });
 
-    if (cancellation === "signal") controller.abort();
-    else expect(h.service.abort(first.id)).toBe(true);
+      if (cancellation === "signal") controller.abort();
+      else expect(h.service.abort(first.id)).toBe(true);
 
-    await vi.waitFor(() => expect(finished).toHaveBeenCalledOnce(), {
-      timeout: 200,
-    });
-    await expect(resumed).resolves.toMatchObject({
-      kind: "resumed",
-      record: { status: "stopped" },
-    });
-    expect(runningB.signal?.aborted).toBe(false);
+      await vi.waitFor(() => expect(finished).toHaveBeenCalledOnce(), {
+        timeout: 200,
+      });
+      await expect(resumed).resolves.toMatchObject({
+        kind: "resumed",
+        record: { status: "stopped" },
+      });
+      expect(runningB.signal?.aborted).toBe(false);
 
-    const third = await h.service.launch("explore", "wait C");
-    if (third.kind !== "accepted") throw new Error("C was refused");
-    expect(h.service.getRecord(third.id)?.status).toBe("queued");
-    expect(h.children.children).toHaveLength(2);
+      const third = await h.service.launch("explore", "wait C");
+      if (third.kind !== "accepted") throw new Error("C was refused");
+      expect(h.service.getRecord(third.id)?.status).toBe("queued");
+      expect(h.children.children).toHaveLength(2);
 
-    runningB.settle("B done");
-    const c = await h.children.childBorn(2);
-    (await c.runStarted(0)).settle("C done");
-    await h.service.waitForAll();
-  } finally {
-    await h.dispose();
-  }
-});
+      runningB.settle("B done");
+      const c = await h.children.childBorn(2);
+      (await c.runStarted(0)).settle("C done");
+      await h.service.waitForAll();
+    } finally {
+      await h.dispose();
+    }
+  },
+);

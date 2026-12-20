@@ -161,53 +161,57 @@ describe("routeModel", () => {
     ["tencent", "hy4", "worker", "hy4-flash", "worker"],
     ["tencent", "hy4-flash", "reviewer", "hy4", "planner"],
     ["deepseek", "deepseek-v4-pro", "reviewer", "deepseek-v4-pro", "planner"],
-  ])("%s/%s routes %s to %s (%s)", (provider, parentId, role, expected, target) => {
-    // Materialize this test's exact release, not a runtime release catalogue.
-    const strategy = [...strategies.values()].find((candidate) =>
-      candidate.belongs(parentId),
-    );
-    const version = strategy?.parse(parentId)?.version;
-    if (!strategy || !version) throw new Error("Unparseable fixture");
-    const available = (shippedProfiles().get(strategy.family)?.tiers ?? []).map(
-      (tier) => model(provider, strategy.construct(version, tier.tier)),
-    );
-    const outcome = routeModel(
-      model(provider, parentId),
-      context(available),
-      role,
-    );
-    expect(outcome.kind).toBe("routed");
-    if (outcome.kind !== "routed") return;
-    expect([outcome.provider, outcome.modelId]).toEqual([provider, expected]);
-    expect(outcome.reason).toContain(`${role} targets ${target}`);
-  });
+  ])(
+    "%s/%s routes %s to %s (%s)",
+    (provider, parentId, role, expected, target) => {
+      // Materialize this test's exact release, not a runtime release catalogue.
+      const strategy = [...strategies.values()].find((candidate) =>
+        candidate.belongs(parentId),
+      );
+      const version = strategy?.parse(parentId)?.version;
+      if (!strategy || !version) throw new Error("Unparseable fixture");
+      const available = (
+        shippedProfiles().get(strategy.family)?.tiers ?? []
+      ).map((tier) => model(provider, strategy.construct(version, tier.tier)));
+      const outcome = routeModel(
+        model(provider, parentId),
+        context(available),
+        role,
+      );
+      expect(outcome.kind).toBe("routed");
+      if (outcome.kind !== "routed") return;
+      expect([outcome.provider, outcome.modelId]).toEqual([provider, expected]);
+      expect(outcome.reason).toContain(`${role} targets ${target}`);
+    },
+  );
 
-  it.each([
-    "worker",
-    "explore",
-    "researcher",
-    "debug",
-  ])("retains DeepSeek when %s has no worker role", (role) => {
-    const parent = model("deepseek", "deepseek-v4-pro");
-    const outcome = routeModel(parent, context([parent]), role);
-    expect(outcome.kind).toBe("retained");
-    if (outcome.kind !== "retained") return;
-    expect(outcome.model).toBe(parent);
-    expect(outcome.reason).toContain(`${role} targets worker`);
-  });
+  it.each(["worker", "explore", "researcher", "debug"])(
+    "retains DeepSeek when %s has no worker role",
+    (role) => {
+      const parent = model("deepseek", "deepseek-v4-pro");
+      const outcome = routeModel(parent, context([parent]), role);
+      expect(outcome.kind).toBe("retained");
+      if (outcome.kind !== "retained") return;
+      expect(outcome.model).toBe(parent);
+      expect(outcome.reason).toContain(`${role} targets worker`);
+    },
+  );
 
   it.each([
     ["worker", ["claude-fable-7", "claude-sonnet-7"], "claude-sonnet-7", "L"],
     ["reviewer", ["claude-opus-7", "claude-sonnet-7"], "claude-opus-7", "XL"],
-  ])("falls back below an unavailable XL-parent %s target", (role, ids, expected, target) => {
-    const outcome = routeModel(
-      model("anthropic", "claude-fable-7"),
-      context(ids.map((id) => model("anthropic", id))),
-      role,
-    );
-    expect(outcome).toMatchObject({ kind: "routed", modelId: expected });
-    expect(outcome.reason).toContain(`${role} targets ${target}`);
-  });
+  ])(
+    "falls back below an unavailable XL-parent %s target",
+    (role, ids, expected, target) => {
+      const outcome = routeModel(
+        model("anthropic", "claude-fable-7"),
+        context(ids.map((id) => model("anthropic", id))),
+        role,
+      );
+      expect(outcome).toMatchObject({ kind: "routed", modelId: expected });
+      expect(outcome.reason).toContain(`${role} targets ${target}`);
+    },
+  );
 
   it("does not fall back upward to XL for a lower-size target", () => {
     const parent = model("anthropic", "claude-fable-7");
@@ -460,18 +464,21 @@ describe("routeModel", () => {
   it.each([
     ["minimax", "MiniMax-M3", "worker", "MiniMax-M3.1-flash", "worker"],
     ["minimax", "MiniMax-M2.7", "explore", "MiniMax-M3.1-flash", "worker"],
-  ])("%s/%s retains rather than crossing versions for %s", (provider, parentId, role, otherVersionId, target) => {
-    const parent = model(provider, parentId);
-    const outcome = routeModel(
-      parent,
-      context([parent, model(provider, otherVersionId)]),
-      role,
-    );
-    expect(outcome.kind).toBe("retained");
-    if (outcome.kind !== "retained") return;
-    expect(outcome.model).toBe(parent);
-    expect(outcome.reason).toContain(`${role} targets ${target}`);
-  });
+  ])(
+    "%s/%s retains rather than crossing versions for %s",
+    (provider, parentId, role, otherVersionId, target) => {
+      const parent = model(provider, parentId);
+      const outcome = routeModel(
+        parent,
+        context([parent, model(provider, otherVersionId)]),
+        role,
+      );
+      expect(outcome.kind).toBe("retained");
+      if (outcome.kind !== "retained") return;
+      expect(outcome.model).toBe(parent);
+      expect(outcome.reason).toContain(`${role} targets ${target}`);
+    },
+  );
 
   it.each([
     ["qwen-token-plan", "qwen3.7-max", "worker", "qwen3.6-plus", "M"],
@@ -480,19 +487,22 @@ describe("routeModel", () => {
     ["openai", "gpt-6.1-sol", "worker", "gpt-5.1-terra", "M"],
     ["openai", "gpt-6.1-astra", "debug", "gpt-6.0-terra", "M"],
     ["openai", "gpt-6.1-astra", "debug", "gpt-5.1-terra", "M"],
-  ])("%s/%s walks down versions for %s to %s (%s)", (provider, parentId, role, expected, target) => {
-    const parent = model(provider, parentId);
-    const outcome = routeModel(
-      parent,
-      context([parent, model(provider, expected)]),
-      role,
-    );
-    expect(outcome.kind).toBe("routed");
-    if (outcome.kind !== "routed") return;
-    expect([outcome.provider, outcome.modelId]).toEqual([provider, expected]);
-    expect(outcome.reason).toContain(`${role} targets ${target}`);
-    expect(outcome.reason).toContain("below");
-  });
+  ])(
+    "%s/%s walks down versions for %s to %s (%s)",
+    (provider, parentId, role, expected, target) => {
+      const parent = model(provider, parentId);
+      const outcome = routeModel(
+        parent,
+        context([parent, model(provider, expected)]),
+        role,
+      );
+      expect(outcome.kind).toBe("routed");
+      if (outcome.kind !== "routed") return;
+      expect([outcome.provider, outcome.modelId]).toEqual([provider, expected]);
+      expect(outcome.reason).toContain(`${role} targets ${target}`);
+      expect(outcome.reason).toContain("below");
+    },
+  );
 
   it("retains a bare Gemini parent whose tier is unknown", () => {
     const parent = model("google", "gemini-3");

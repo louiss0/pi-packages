@@ -21,6 +21,10 @@ for (const kind of ["package", "extension"]) {
     assert.equal(project.targets.lint?.executor, undefined);
     assert.equal(project.targets.lint?.command, undefined);
     assert.equal(project.targets.test.executor, "nx:run-commands");
+    assert.equal(
+      project.targets.typecheck.options.command,
+      "pnpm --workspace-root exec tsc -p {projectRoot}/tsconfig.json --noEmit",
+    );
     assert.equal(manifest.scripts, undefined);
     assert.ok(tree.exists(`${name}/extensions`));
     assert.ok(tree.exists(`${name}/eslint.config.mjs`));

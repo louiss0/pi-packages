@@ -80,10 +80,13 @@ describe("BoundedLines", () => {
     it.each([
       ["vertical tab", "\v"],
       ["form feed", "\f"],
-    ])("cuts at a %s, which the terminal obeys like a line feed", (_label, control) => {
-      const rows = new BoundedLines([`first${control}second`]).render(80);
+    ])(
+      "cuts at a %s, which the terminal obeys like a line feed",
+      (_label, control) => {
+        const rows = new BoundedLines([`first${control}second`]).render(80);
 
-      expect(rows).toEqual(["first"]);
-    });
+        expect(rows).toEqual(["first"]);
+      },
+    );
   });
 });

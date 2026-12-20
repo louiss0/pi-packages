@@ -89,27 +89,27 @@ describe("agent manager", () => {
     });
   });
 
-  it.each([
-    "tintin",
-    "nico",
-  ] as const)("prefills new %s agents with read,write,edit and passes the Pi catalog", async (runtime) => {
-    author.mockResolvedValue(undefined);
-    await handleCreate(ctx(), "global", getFs, getResolver, {
-      runtime,
-      availableToolNames: ["read", "write", "edit", "echo_session"],
-    });
-    expect(author).toHaveBeenCalledWith(
-      ui,
-      runtime,
-      {
-        frontmatter: { tools: "read,write,edit" },
-        body: "",
-      },
-      ["read", "write", "edit", "echo_session"],
-      "create",
-    );
-    expect((await fs.readFile(path)).success).toBe(false);
-  });
+  it.each(["tintin", "nico"] as const)(
+    "prefills new %s agents with read,write,edit and passes the Pi catalog",
+    async (runtime) => {
+      author.mockResolvedValue(undefined);
+      await handleCreate(ctx(), "global", getFs, getResolver, {
+        runtime,
+        availableToolNames: ["read", "write", "edit", "echo_session"],
+      });
+      expect(author).toHaveBeenCalledWith(
+        ui,
+        runtime,
+        {
+          frontmatter: { tools: "read,write,edit" },
+          body: "",
+        },
+        ["read", "write", "edit", "echo_session"],
+        "create",
+      );
+      expect((await fs.readFile(path)).success).toBe(false);
+    },
+  );
 
   it("creates safely serialized frontmatter and the complete prompt body", async () => {
     await handleCreate(ctx(), "global", getFs, getResolver, options);
@@ -130,43 +130,43 @@ describe("agent manager", () => {
   });
 
   describe("agent definition serialization", () => {
-    it.each([
-      "tintin",
-      "nico",
-    ] as const)("saves %s definitions readable by the selected contract", async (runtime) => {
-      const definition: { frontmatter: AgentFrontmatter; body: string } = {
-        frontmatter:
-          runtime === "nico"
-            ? {
-                name: "security-review",
-                description: "Review security issues in the codebase",
-                tools: "read,grep",
-                model: "claude",
-                memory: { scope: "project", path: "reviewer" },
-              }
-            : {
-                name: "security-review",
-                description: "Review security issues in the codebase",
-                tools: "read,grep",
-                model: "claude",
-                persist_session: false,
-              },
-        body: "Inspect auth.\n---\nPreserve prompt delimiters.",
-      };
-      author.mockResolvedValue({ ...definition, filename: "auditor" });
-      await handleCreate(ctx(), "global", getFs, getResolver, { runtime });
-      const saved = await fs.readFile(path);
-      expect(saved.success).toBe(true);
-      if (!saved.success) throw saved.error;
-      expect(saved.data).toBe(
-        renderAgentMarkdown(runtime, definition.frontmatter, definition.body),
-      );
-      expect(parseAgentMarkdown(runtime, saved.data)).toEqual(definition);
-      expect(ui.notify).toHaveBeenCalledWith(
-        expect.stringContaining("Definition saved:"),
-        "info",
-      );
-    });
+    it.each(["tintin", "nico"] as const)(
+      "saves %s definitions readable by the selected contract",
+      async (runtime) => {
+        const definition: { frontmatter: AgentFrontmatter; body: string } = {
+          frontmatter:
+            runtime === "nico"
+              ? {
+                  name: "security-review",
+                  description: "Review security issues in the codebase",
+                  tools: "read,grep",
+                  model: "claude",
+                  memory: { scope: "project", path: "reviewer" },
+                }
+              : {
+                  name: "security-review",
+                  description: "Review security issues in the codebase",
+                  tools: "read,grep",
+                  model: "claude",
+                  persist_session: false,
+                },
+          body: "Inspect auth.\n---\nPreserve prompt delimiters.",
+        };
+        author.mockResolvedValue({ ...definition, filename: "auditor" });
+        await handleCreate(ctx(), "global", getFs, getResolver, { runtime });
+        const saved = await fs.readFile(path);
+        expect(saved.success).toBe(true);
+        if (!saved.success) throw saved.error;
+        expect(saved.data).toBe(
+          renderAgentMarkdown(runtime, definition.frontmatter, definition.body),
+        );
+        expect(parseAgentMarkdown(runtime, saved.data)).toEqual(definition);
+        expect(ui.notify).toHaveBeenCalledWith(
+          expect.stringContaining("Definition saved:"),
+          "info",
+        );
+      },
+    );
 
     it("preserves structured metadata and prompt content through an edit", async () => {
       const definition = {
@@ -354,21 +354,20 @@ describe("agent manager", () => {
     );
   });
 
-  it.each([
-    "unexpected: true",
-    "model: [bad]",
-    "name: first\nname: duplicate",
-  ])("refuses structured editing of invalid or unknown fields: %s", async (fields) => {
-    const content = `---\n${fields}\n---\nKeep this body`;
-    fs.seed({ [path]: content });
-    await handleEdit(ctx(), "global", getFs, getResolver, options);
-    expect(author).not.toHaveBeenCalled();
-    expect(await fs.readFile(path)).toEqual({ success: true, data: content });
-    expect(ui.notify).toHaveBeenCalledWith(
-      expect.stringContaining("Agent edit failed"),
-      "error",
-    );
-  });
+  it.each(["unexpected: true", "model: [bad]", "name: first\nname: duplicate"])(
+    "refuses structured editing of invalid or unknown fields: %s",
+    async (fields) => {
+      const content = `---\n${fields}\n---\nKeep this body`;
+      fs.seed({ [path]: content });
+      await handleEdit(ctx(), "global", getFs, getResolver, options);
+      expect(author).not.toHaveBeenCalled();
+      expect(await fs.readFile(path)).toEqual({ success: true, data: content });
+      expect(ui.notify).toHaveBeenCalledWith(
+        expect.stringContaining("Agent edit failed"),
+        "error",
+      );
+    },
+  );
 
   it("edits metadata without renaming the underlying file", async () => {
     fs.seed({ [path]: original });
@@ -460,7 +459,7 @@ describe("agent manager", () => {
     ).rejects.toThrow("permission denied");
   });
 
-  describe("pinned upstream agent loaders (Tintin 0.19.0, Nico 0.77.0)", () => {
+  describe("pinned upstream agent loaders (Tintin 0.26.3, Nico 0.90.0)", () => {
     async function discoverNico(markdown: string) {
       const directory = mkdtempSync(join(tmpdir(), "pi-agent-nico-"));
       try {
@@ -667,66 +666,68 @@ describe("agent manager", () => {
       );
     });
 
-    it.each([
-      "tintin",
-      "nico",
-    ] as const)("loads manager-authored %s definitions from a project", async (runtime) => {
-      const directory = mkdtempSync(join(tmpdir(), "pi-agent-loader-"));
-      try {
-        const frontmatter = {
-          name: "security-review",
-          description: "Review security issues in the codebase",
-          model: "claude",
-        };
-        author.mockImplementation(async (_ui, _runtime, initial) => ({
-          filename: "auditor",
-          frontmatter: { ...initial.frontmatter, ...frontmatter },
-          body: "Inspect auth and report findings.",
-        }));
-        await handleCreate(ctx(), "global", getFs, getResolver, { runtime });
-        const saved = await fs.readFile(path);
-        expect(saved.success).toBe(true);
-        if (!saved.success) throw saved.error;
-        const agentsDir = join(directory, ".pi", "agents");
-        mkdirSync(agentsDir, { recursive: true });
-        writeFileSync(join(agentsDir, "auditor.md"), saved.data);
+    it.each(["tintin", "nico"] as const)(
+      "loads manager-authored %s definitions from a project",
+      async (runtime) => {
+        const directory = mkdtempSync(join(tmpdir(), "pi-agent-loader-"));
+        try {
+          const frontmatter = {
+            name: "security-review",
+            description: "Review security issues in the codebase",
+            model: "claude",
+          };
+          author.mockImplementation(async (_ui, _runtime, initial) => ({
+            filename: "auditor",
+            frontmatter: { ...initial.frontmatter, ...frontmatter },
+            body: "Inspect auth and report findings.",
+          }));
+          await handleCreate(ctx(), "global", getFs, getResolver, { runtime });
+          const saved = await fs.readFile(path);
+          expect(saved.success).toBe(true);
+          if (!saved.success) throw saved.error;
+          const agentsDir = join(directory, ".pi", "agents");
+          mkdirSync(agentsDir, { recursive: true });
+          writeFileSync(join(agentsDir, "auditor.md"), saved.data);
 
-        if (runtime === "tintin") {
-          // Direct loader import avoids activating the upstream extension.
-          const { loadCustomAgents } = await import(
-            "../node_modules/@tintinweb/pi-subagents/src/custom-agents"
-          );
-          expect(
-            loadCustomAgents(directory, true).get("security-review"),
-          ).toMatchObject({
-            name: frontmatter.name,
-            description: frontmatter.description,
-            builtinToolNames: ["read", "write", "edit"],
-            model: frontmatter.model,
-            systemPrompt: "Inspect auth and report findings.",
-          });
-        } else {
-          // Nico's exported discovery applies its real profile conversion.
-          const { discoverAgents } = await import(
-            "../node_modules/pi-subagents/src/agents/agents.js"
-          );
-          const discovered = discoverAgents(directory, "project", undefined, {
-            globalNpmRoot: null,
-          });
-          expect(discovered.agentDiagnostics ?? []).toEqual([]);
-          expect(
-            discovered.agents.find((agent) => agent.name === "security-review"),
-          ).toMatchObject({
-            name: frontmatter.name,
-            description: frontmatter.description,
-            tools: ["read", "write", "edit"],
-            model: frontmatter.model,
-            systemPrompt: "Inspect auth and report findings.",
-          });
+          if (runtime === "tintin") {
+            // Direct loader import avoids activating the upstream extension.
+            const { loadCustomAgents } = await import(
+              "../node_modules/@tintinweb/pi-subagents/src/custom-agents"
+            );
+            expect(
+              loadCustomAgents(directory, true).get("security-review"),
+            ).toMatchObject({
+              name: frontmatter.name,
+              description: frontmatter.description,
+              builtinToolNames: ["read", "write", "edit"],
+              model: frontmatter.model,
+              systemPrompt: "Inspect auth and report findings.",
+            });
+          } else {
+            // Nico's exported discovery applies its real profile conversion.
+            const { discoverAgents } = await import(
+              "../node_modules/pi-subagents/src/agents/agents.js"
+            );
+            const discovered = discoverAgents(directory, "project", undefined, {
+              globalNpmRoot: null,
+            });
+            expect(discovered.agentDiagnostics ?? []).toEqual([]);
+            expect(
+              discovered.agents.find(
+                (agent) => agent.name === "security-review",
+              ),
+            ).toMatchObject({
+              name: frontmatter.name,
+              description: frontmatter.description,
+              tools: ["read", "write", "edit"],
+              model: frontmatter.model,
+              systemPrompt: "Inspect auth and report findings.",
+            });
+          }
+        } finally {
+          rmSync(directory, { recursive: true, force: true });
         }
-      } finally {
-        rmSync(directory, { recursive: true, force: true });
-      }
-    });
+      },
+    );
   });
 });

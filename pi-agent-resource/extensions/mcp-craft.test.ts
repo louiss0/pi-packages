@@ -1091,19 +1091,19 @@ describe("extensions/mcp-craft", () => {
       expect(notifications[0]).toMatch(/create|edit|delete/);
     });
 
-    it.each([
-      "create",
-      "delete",
-    ])("rejects the edit flag with %s", async (subcommand) => {
-      const { commands, flags } = createExtensionApi();
-      flags.set(EDIT_FLAG, true);
-      const { ctx, notifications } = createSubcommandContext();
+    it.each(["create", "delete"])(
+      "rejects the edit flag with %s",
+      async (subcommand) => {
+        const { commands, flags } = createExtensionApi();
+        flags.set(EDIT_FLAG, true);
+        const { ctx, notifications } = createSubcommandContext();
 
-      await commands.get(GLOBAL_COMMAND)?.handler(subcommand, ctx);
+        await commands.get(GLOBAL_COMMAND)?.handler(subcommand, ctx);
 
-      expect(notifications).toEqual([
-        `Invalid command: --${EDIT_FLAG} can only be used with edit`,
-      ]);
-    });
+        expect(notifications).toEqual([
+          `Invalid command: --${EDIT_FLAG} can only be used with edit`,
+        ]);
+      },
+    );
   });
 });

@@ -105,11 +105,11 @@ This was a version bump only for pi-form-components to align it with other proje
 
 ### 🚀 Features
 
-- ⚠️  **pi-form-components:** standardize form component APIs ([dbf21e2](https://github.com/louiss0/pi-packages/commit/dbf21e2))
+- ⚠️ **pi-form-components:** standardize form component APIs ([dbf21e2](https://github.com/louiss0/pi-packages/commit/dbf21e2))
 
 ### ⚠️  Breaking Changes
 
-- **pi-form-components:** standardize form component APIs  ([dbf21e2](https://github.com/louiss0/pi-packages/commit/dbf21e2))
+- **pi-form-components:** standardize form component APIs ([dbf21e2](https://github.com/louiss0/pi-packages/commit/dbf21e2))
 
 ### ❤️ Thank You
 

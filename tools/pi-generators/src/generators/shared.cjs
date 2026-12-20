@@ -242,7 +242,8 @@ function writeProjectJson(tree, projectRoot, projectKind, runner) {
       typecheck: {
         executor: "nx:run-commands",
         options: {
-          command: "tsc -p tsconfig.json --noEmit",
+          command:
+            "pnpm --workspace-root exec tsc -p {projectRoot}/tsconfig.json --noEmit",
           cwd: "{projectRoot}",
         },
       },

@@ -80,7 +80,10 @@ async function installedVersion(name) {
     ...name.split("/"),
     "package.json",
   );
-  return (await readJson(manifestPath)).version;
+  const manifest = await readJson(manifestPath);
+  return manifest.name === name
+    ? manifest.version
+    : `npm:${manifest.name}@${manifest.version}`;
 }
 
 try {
@@ -113,7 +116,12 @@ try {
   for (const name of Object.keys(manifest.peerDependencies ?? {})) {
     fixtureDependencies.set(name, await installedVersion(name));
   }
-  for (const name of ["typebox", "typescript", "@types/node"]) {
+  for (const name of [
+    "typebox",
+    "typescript",
+    "typescript-native",
+    "@types/node",
+  ]) {
     fixtureDependencies.set(name, await installedVersion(name));
   }
   await mkdir(installRoot, { recursive: true });

@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-11-15
 superseded_by: 0020 for Pro and Flash support
@@ -18,11 +19,11 @@ chemical XL tier, Hydrogen as chemical S, and no Flash tier labeled S.
 Ship three mutually exclusive size families with the existing version-independent
 profile architecture:
 
-| Family | Ordered tiers |
-| --- | --- |
-| `gemini` | Krypton XL → Carbon L → Argon M → Hydrogen S |
-| `gemini-pro` | Pro Preview L → Pro M |
-| `gemini-flash` | Flash L → Flash Lite M |
+| Family         | Ordered tiers                                |
+| -------------- | -------------------------------------------- |
+| `gemini`       | Krypton XL → Carbon L → Argon M → Hydrogen S |
+| `gemini-pro`   | Pro Preview L → Pro M                        |
+| `gemini-flash` | Flash L → Flash Lite M                       |
 
 All three use Gemini's existing version-first ID grammar, but tier-aware
 `belongs` predicates give each model ID exactly one owner. Pro and Flash reserve

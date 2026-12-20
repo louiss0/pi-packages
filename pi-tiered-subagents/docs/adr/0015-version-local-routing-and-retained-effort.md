@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-10-27
 superseded_by: 0017 for automatic reasoning policy; 0021 for the exact-version boundary
@@ -50,7 +51,7 @@ level or arithmetic over a universal array, defines the next rung.
   Request pins still beat definition pins, which beat automatic selection.
   Model pins resolve exactly or fail; explicit reasoning uses the existing
   Pi-compatible clamping and explicit-off policy. Non-reasoning models remain
-  usable and report reasoning as *not applicable*.
+  usable and report reasoning as _not applicable_.
 
 ## Scope and ownership
 

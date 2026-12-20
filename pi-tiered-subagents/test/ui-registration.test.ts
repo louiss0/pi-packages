@@ -10,6 +10,8 @@ import {
   discoverAndLoadExtensions,
   ExtensionRunner,
   initTheme,
+  keyHint,
+  keyText,
   ModelRegistry,
   ModelRuntime,
   SessionManager,
@@ -107,7 +109,7 @@ describe("runtime-loaded UI registrations (offline SDK)", () => {
           },
           timestamp: 0,
         },
-        { expanded: true, outputPad: 0 },
+        { expanded: true, outputPad: 0, keyText, keyHint },
         runtime.getUIContext().theme,
       ),
     );
@@ -133,31 +135,30 @@ describe("runtime-loaded UI registrations (offline SDK)", () => {
       },
       expected: "Worktree retained for inspection",
     },
-  ])("loads $customType rendering from the same runtime entry", ({
-    customType,
-    details,
-    expected,
-  }) => {
-    const runtime = required(runner);
-    const renderer = required(runtime.getMessageRenderer(customType));
-    const component = required(
-      renderer(
-        {
-          role: "custom",
-          customType,
-          details,
-          content: expected,
-          display: true,
-          timestamp: 0,
-        },
-        { expanded: true, outputPad: 0 },
-        runtime.getUIContext().theme,
-      ),
-    );
-    const rendered = component.render(120).join("\n");
-    expect(rendered).toContain(details.description);
-    expect(rendered).toContain(expected);
-  });
+  ])(
+    "loads $customType rendering from the same runtime entry",
+    ({ customType, details, expected }) => {
+      const runtime = required(runner);
+      const renderer = required(runtime.getMessageRenderer(customType));
+      const component = required(
+        renderer(
+          {
+            role: "custom",
+            customType,
+            details,
+            content: expected,
+            display: true,
+            timestamp: 0,
+          },
+          { expanded: true, outputPad: 0, keyText, keyHint },
+          runtime.getUIContext().theme,
+        ),
+      );
+      const rendered = component.render(120).join("\n");
+      expect(rendered).toContain(details.description);
+      expect(rendered).toContain(expected);
+    },
+  );
 
   it.each([
     {
@@ -191,49 +192,49 @@ describe("runtime-loaded UI registrations (offline SDK)", () => {
         verbose: false,
       },
     },
-  ])("attaches working call/result renderers to $name", ({
-    name,
-    args,
-    title,
-    details,
-  }) => {
-    const runtime = required(runner);
-    const tool = required(runtime.getToolDefinition(name));
-    const renderCall = required(tool.renderCall);
-    const renderResult = required(tool.renderResult);
-    const theme = runtime.getUIContext().theme;
-    const context = {
-      args,
-      toolCallId: "registered-call",
-      invalidate: () => {},
-      lastComponent: undefined,
-      state: {},
-      cwd: directory,
-      executionStarted: true,
-      argsComplete: true,
-      isPartial: false,
-      expanded: true,
-      showImages: false,
-      isError: false,
-      durationMs: 1000,
-      outputPad: 0,
-    } satisfies Parameters<typeof renderCall>[2];
-    expect(renderCall(args, theme, context).render(120).join("\n")).toContain(
-      title,
-    );
-    const result = renderResult(
-      {
-        content: [{ type: "text", text: "Source-loaded result body" }],
-        details,
-      },
-      { expanded: true, isPartial: false },
-      theme,
-      context,
-    );
-    expect(result.render(120).join("\n")).toContain(
-      "Source-loaded result body",
-    );
-  });
+  ])(
+    "attaches working call/result renderers to $name",
+    ({ name, args, title, details }) => {
+      const runtime = required(runner);
+      const tool = required(runtime.getToolDefinition(name));
+      const renderCall = required(tool.renderCall);
+      const renderResult = required(tool.renderResult);
+      const theme = runtime.getUIContext().theme;
+      const context = {
+        args,
+        toolCallId: "registered-call",
+        invalidate: () => {},
+        lastComponent: undefined,
+        state: {},
+        cwd: directory,
+        executionStarted: true,
+        argsComplete: true,
+        isPartial: false,
+        expanded: true,
+        showImages: false,
+        isError: false,
+        durationMs: 1000,
+        outputPad: 0,
+        keyText,
+        keyHint,
+      } satisfies Parameters<typeof renderCall>[2];
+      expect(renderCall(args, theme, context).render(120).join("\n")).toContain(
+        title,
+      );
+      const result = renderResult(
+        {
+          content: [{ type: "text", text: "Source-loaded result body" }],
+          details,
+        },
+        { expanded: true, isPartial: false },
+        theme,
+        context,
+      );
+      expect(result.render(120).join("\n")).toContain(
+        "Source-loaded result body",
+      );
+    },
+  );
 
   it("opens the settings view through the runtime's registered command", async () => {
     const runtime = required(runner);

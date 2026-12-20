@@ -40,20 +40,20 @@ field. Absent means inherit, an explicit value replaces, `null` clears an
 inherited optional setting, and an empty list stays empty. Lists are never
 concatenated.
 
-| Outcome | Result |
-| --- | --- |
-| Known identifier | The merged definition is used |
-| Unknown identifier | Rejected as `unknown-agent` — never redirected to a shipped role |
-| Known but disabled | Rejected as `disabled-agent` — a different failure, same refusal |
-| Duplicate identifier | Reported to the operator once, naming both files |
+| Outcome              | Result                                                           |
+| -------------------- | ---------------------------------------------------------------- |
+| Known identifier     | The merged definition is used                                    |
+| Unknown identifier   | Rejected as `unknown-agent` — never redirected to a shipped role |
+| Known but disabled   | Rejected as `disabled-agent` — a different failure, same refusal |
+| Duplicate identifier | Reported to the operator once, naming both files                 |
 
-| Agent | Capability tools | Context | Model by default |
-| --- | --- | --- | --- |
-| `explore` | `read, grep, find, ls` | Fresh | Routed |
-| `worker` | Parent's active tools, captured at request time | Fresh | Routed |
-| `reviewer` | Parent's active tools, captured at request time; instructed not to edit | Fresh | Routed |
-| `debug` | Parent's active tools, captured at request time | Inherited | Routed |
-| `researcher` | `read, grep, find, ls, web_search` | Fresh | Routed |
+| Agent        | Capability tools                                                        | Context   | Model by default |
+| ------------ | ----------------------------------------------------------------------- | --------- | ---------------- |
+| `explore`    | `read, grep, find, ls`                                                  | Fresh     | Routed           |
+| `worker`     | Parent's active tools, captured at request time                         | Fresh     | Routed           |
+| `reviewer`   | Parent's active tools, captured at request time; instructed not to edit | Fresh     | Routed           |
+| `debug`      | Parent's active tools, captured at request time                         | Inherited | Routed           |
+| `researcher` | `read, grep, find, ls, web_search`                                      | Fresh     | Routed           |
 
 None of the five shipped definitions names a model, so all five reach the
 router. Custom agents under `.pi/agents/<name>.md` (project) or the global agent
@@ -106,7 +106,7 @@ routing policy. Availability is an explicit input:
 - **All available**: every candidate in every shipped profile is runnable.
 - **Other versions only**: every candidate in the parent's version is removed
   (including the parent, its role target, and sibling candidates); the
-  remaining candidates sit at a *higher* version, which the downward-only
+  remaining candidates sit at a _higher_ version, which the downward-only
   version walk never produces. Every outcome must retain the parent:
   automatic routing never leaves the parent family or walks upward.
 - **None available**: no candidate is runnable, exercising parent retention.
@@ -346,14 +346,14 @@ route(parent, context, agentId = "worker"):
 
 ### Role targets
 
-| Agent | Size group: gpt, claude, gemini, qwen | Planner/worker group: minimax, glm, hy, mimo, deepseek |
-| --- | --- | --- |
-| `worker` | One size below parent, clamped at S | worker class |
-| `researcher` | S | worker class |
-| `debug` | M | worker class |
-| `reviewer` | Parent's own size/rung | planner class |
-| `explore` | S | worker class |
-| Custom identifier | Same as worker | Same as worker |
+| Agent             | Size group: gpt, claude, gemini, qwen | Planner/worker group: minimax, glm, hy, mimo, deepseek |
+| ----------------- | ------------------------------------- | ------------------------------------------------------ |
+| `worker`          | One size below parent, clamped at S   | worker class                                           |
+| `researcher`      | S                                     | worker class                                           |
+| `debug`           | M                                     | worker class                                           |
+| `reviewer`        | Parent's own size/rung                | planner class                                          |
+| `explore`         | S                                     | worker class                                           |
+| Custom identifier | Same as worker                        | Same as worker                                         |
 
 A **group** is the family's routing policy shape. A **size** (S, M, L, XL) labels a
 size-family tier; a **class** (planner, worker) labels a planner/worker-family
@@ -367,7 +367,7 @@ until a model runs or version 1 is passed.
 
 Consequences worth naming:
 
-- **Role before availability.** Worker is one *size* below, not necessarily one
+- **Role before availability.** Worker is one _size_ below, not necessarily one
   tier below. Research and exploration target S; debugging targets M, even
   from an S parent. Review deliberately keeps the parent's size on size
   families and may step up to a planner on planner/worker families.
@@ -413,7 +413,7 @@ Consequences worth naming:
   family replaces that family's version-independent tiers entirely;
   other families are untouched. Legacy `fallbacks` settings are ignored; the
   field is accepted only to discard its obsolete contents. Replacement profiles must declare
-  the group and the corresponding size/role labels. A new *naming* family
+  the group and the corresponding size/role labels. A new _naming_ family
   still needs code support in `strategy.ts`.
 - **Pinning a model in an agent file bypasses this whole table** for that agent.
 

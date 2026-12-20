@@ -658,7 +658,7 @@ describe("SessionNavigatorHandler", () => {
   function renderCapturedPane(
     ui: ReturnType<typeof makeUI>,
     width = 80,
-  ): string[] {
+  ): readonly string[] {
     const pane = mountedPaneFactory(ui)(
       mockTui(),
       ansiTheme(),

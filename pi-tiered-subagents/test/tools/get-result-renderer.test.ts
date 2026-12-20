@@ -260,17 +260,18 @@ describe("renderGetResultLines", () => {
       ["running", "[dim:◍]"],
     ];
 
-    it.each(
-      cases,
-    )("leads the collapsed line with the %s glyph", (status, expected) => {
-      const [first] = renderGetResultLines(
-        makeDetails({ status }),
-        "",
-        false,
-        theme,
-      );
+    it.each(cases)(
+      "leads the collapsed line with the %s glyph",
+      (status, expected) => {
+        const [first] = renderGetResultLines(
+          makeDetails({ status }),
+          "",
+          false,
+          theme,
+        );
 
-      expect(first?.startsWith(expected)).toBe(true);
-    });
+        expect(first?.startsWith(expected)).toBe(true);
+      },
+    );
   });
 });

@@ -43,38 +43,39 @@ describe("form-based agent authoring", () => {
     "",
     "name:plugin",
   ])("rejects unsafe filename %s", (name) =>
-    expect(isSafeAgentFilename(name)).toBe(false));
+    expect(isSafeAgentFilename(name)).toBe(false),
+  );
   it("keeps safe filenames independent of dispatch names", () => {
     expect(isSafeAgentFilename("Mixed_Case-1")).toBe(true);
   });
-  it.each([
-    "tintin",
-    "nico",
-  ] as const)("starts %s creation with the metadata form, then opens the prompt automatically", async (runtime) => {
-    const ui = uiWith();
-    ui.custom.mockResolvedValueOnce(metadata());
-    const result = await authorAgentDefinition(
-      ui,
-      runtime,
-      { frontmatter: {}, body: "" },
-      ["read", "write", "edit"],
-      "create",
-    );
-    expect(result).toEqual({
-      frontmatter: essentials,
-      body: "Write a focused report.\nKeep Markdown.",
-      filename: "reviewer",
-    });
-    expect(ui.custom).toHaveBeenCalledOnce();
-    expect(ui.select).not.toHaveBeenCalled();
-    expect(ui.editor).toHaveBeenCalledExactlyOnceWith(
-      "Agent system prompt (Markdown body only)",
-      "",
-    );
-    expect(ui.custom.mock.invocationCallOrder[0]).toBeLessThan(
-      ui.editor.mock.invocationCallOrder[0],
-    );
-  });
+  it.each(["tintin", "nico"] as const)(
+    "starts %s creation with the metadata form, then opens the prompt automatically",
+    async (runtime) => {
+      const ui = uiWith();
+      ui.custom.mockResolvedValueOnce(metadata());
+      const result = await authorAgentDefinition(
+        ui,
+        runtime,
+        { frontmatter: {}, body: "" },
+        ["read", "write", "edit"],
+        "create",
+      );
+      expect(result).toEqual({
+        frontmatter: essentials,
+        body: "Write a focused report.\nKeep Markdown.",
+        filename: "reviewer",
+      });
+      expect(ui.custom).toHaveBeenCalledOnce();
+      expect(ui.select).not.toHaveBeenCalled();
+      expect(ui.editor).toHaveBeenCalledExactlyOnceWith(
+        "Agent system prompt (Markdown body only)",
+        "",
+      );
+      expect(ui.custom.mock.invocationCallOrder[0]).toBeLessThan(
+        ui.editor.mock.invocationCallOrder[0],
+      );
+    },
+  );
   it.each([
     [{ ...essentials, name: "Mixed" }, "Name must be lowercase"],
     [
@@ -84,24 +85,27 @@ describe("form-based agent authoring", () => {
     [{ ...essentials, tools: "Read,write" }, "Tools must be a comma-separated"],
     [{ ...essentials, model: "Claude" }, "Model must be lowercase"],
     [{}, "Tools are required"],
-  ])("does not open the prompt until the essentials are valid", async (frontmatter, message) => {
-    const ui = uiWith();
-    ui.custom.mockResolvedValueOnce(metadata(frontmatter));
-    expect(
-      await authorAgentDefinition(
-        ui,
-        "tintin",
-        { frontmatter: {}, body: "" },
-        [],
-        "create",
-      ),
-    ).toBeUndefined();
-    expect(ui.editor).not.toHaveBeenCalled();
-    expect(ui.notify).toHaveBeenCalledWith(
-      expect.stringContaining(message),
-      "error",
-    );
-  });
+  ])(
+    "does not open the prompt until the essentials are valid",
+    async (frontmatter, message) => {
+      const ui = uiWith();
+      ui.custom.mockResolvedValueOnce(metadata(frontmatter));
+      expect(
+        await authorAgentDefinition(
+          ui,
+          "tintin",
+          { frontmatter: {}, body: "" },
+          [],
+          "create",
+        ),
+      ).toBeUndefined();
+      expect(ui.editor).not.toHaveBeenCalled();
+      expect(ui.notify).toHaveBeenCalledWith(
+        expect.stringContaining(message),
+        "error",
+      );
+    },
+  );
   it("fills advanced sections before opening the prompt, with no field/type menus", async () => {
     const ui = uiWith(["Identity", "Done"]);
     ui.custom

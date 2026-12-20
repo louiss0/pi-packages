@@ -1,4 +1,5 @@
 ---
+
 status: accepted
 date: 2026-10-22
 ---
@@ -44,7 +45,7 @@ ARCHITECTURE-SPEC stories 36–37 superseded that clause. While this extension
 runs, it reads the configured project layer like the global one and performs
 no trust input, revalidation, or rejection branch of its own.
 
-The store is also an *extension*: it offers a `/extension-settings` menu, and
+The store is also an _extension_: it offers a `/extension-settings` menu, and
 an extension publishes its settings to that menu by emitting an event at load
 time. The event reaches a registry the shared extension keeps, so the shared
 extension has to be loaded first. The store's own file access does not depend

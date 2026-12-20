@@ -19,10 +19,17 @@
 
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { basename, dirname, resolve } from "node:path";
 import process from "node:process";
 
 const packageRoot = resolve(import.meta.dirname, "..");
+const require = createRequire(import.meta.url);
+const compilerManifest = require.resolve("typescript-native/package.json");
+const compilerPath = resolve(
+  dirname(compilerManifest),
+  require(compilerManifest).bin.tsc,
+);
 
 /** A `tsc` diagnostic header: a path, a position, a code, and a message. */
 const HEADER = /^\S.*\(\d+,\d+\): error TS\d+:/;
@@ -110,9 +117,9 @@ let failed = false;
 
 for (const config of configs) {
   const result = spawnSync(
-    "npx",
-    ["tsc", "-p", config, "--noEmit", "--pretty", "false"],
-    { cwd: packageRoot, encoding: "utf8", shell: true },
+    process.execPath,
+    [compilerPath, "-p", config, "--noEmit", "--pretty", "false"],
+    { cwd: packageRoot, encoding: "utf8" },
   );
 
   if (result.error) {
