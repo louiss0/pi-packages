@@ -200,6 +200,9 @@ export interface NpmPackageSummary {
   description?: string;
   keywords?: string[];
   date?: string;
+  publisher?: string;
+  repository?: string;
+  homepage?: string;
 }
 
 export interface NpmPackageDetails extends NpmPackageSummary {
@@ -246,6 +249,24 @@ export class NpmDiscoveryProvider {
     return (data.objects ?? [])
       .map((entry) => entry.package)
       .filter((pkg): pkg is NpmPackageSummary => Boolean(pkg?.name))
+      .map((pkg) => {
+        const raw = pkg as NpmPackageSummary & {
+          publisher?: unknown;
+          links?: Record<string, unknown>;
+        };
+        return {
+          ...pkg,
+          ...(personText(raw.publisher)
+            ? { publisher: personText(raw.publisher)! }
+            : {}),
+          ...(typeof raw.links?.["repository"] === "string"
+            ? { repository: raw.links["repository"] }
+            : {}),
+          ...(typeof raw.links?.["homepage"] === "string"
+            ? { homepage: raw.links["homepage"] }
+            : {}),
+        };
+      })
       .slice(0, limit);
   }
 

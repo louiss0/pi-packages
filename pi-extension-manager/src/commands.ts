@@ -509,14 +509,45 @@ async function listCommand(ctx: Ctx, services: CommandServices): Promise<void> {
   );
 }
 
-async function searchCommand(ctx: Ctx, args: string[]): Promise<void> {
+function compact(text: string | undefined, length = 88): string {
+  if (!text) return "";
+  const normalized = text.replace(/\s+/g, " ").trim();
+  return normalized.length > length
+    ? `${normalized.slice(0, length - 1)}...`
+    : normalized;
+}
+
+function formatSearchDetails(
+  pkg: import("./core").NpmPackageSummary,
+  index?: number,
+): string {
+  const heading = `${index === undefined ? "" : `${index + 1}. `}${pkg.name}${pkg.version ? `@${pkg.version}` : ""}`;
+  const lines = [heading];
+  if (pkg.description) lines.push(`   ${compact(pkg.description, 140)}`);
+  const evidence = [
+    pkg.publisher ? `publisher: ${pkg.publisher}` : undefined,
+    pkg.date ? `updated: ${pkg.date.slice(0, 10)}` : undefined,
+    pkg.keywords?.length
+      ? `keywords: ${pkg.keywords.slice(0, 5).join(", ")}`
+      : undefined,
+  ].filter(Boolean);
+  if (evidence.length) lines.push(`   ${evidence.join(" | ")}`);
+  if (pkg.repository) lines.push(`   repository: ${pkg.repository}`);
+  lines.push(`   install: /extmgr install npm:${pkg.name}`);
+  return lines.join("\n");
+}
+
+async function searchCommand(
+  ctx: Ctx,
+  services: CommandServices,
+  args: string[],
+): Promise<void> {
   let query = positional(args)
     .filter((part) => part !== "search")
     .join(" ");
   if (!query && ctx.hasUI)
     query =
-      (await ctx.ui.input("Search npm Pi packages", "keywords:pi-package")) ??
-      "";
+      (await ctx.ui.input("Search npm Pi packages", "Name or keyword")) ?? "";
   if (!query) {
     notify(ctx, "Usage: /extmgr search <query>", "info");
     return;
@@ -528,16 +559,37 @@ async function searchCommand(ctx: Ctx, args: string[]): Promise<void> {
       notify(ctx, `No npm Pi packages found for ${query}.`, "info");
       return;
     }
-    notify(
-      ctx,
-      results
-        .map(
-          (pkg, index) =>
-            `${index + 1}. ${pkg.name}${pkg.version ? `@${pkg.version}` : ""}${pkg.description ? `\n   ${pkg.description}` : ""}`,
-        )
-        .join("\n"),
-      "info",
+    if (!ctx.hasUI) {
+      notify(
+        ctx,
+        `npm registry results for "${query}" (HTTP search, not npm CLI):\n\n${results
+          .slice(0, 20)
+          .map((pkg, index) => formatSearchDetails(pkg, index))
+          .join("\n\n")}`,
+        "info",
+      );
+      return;
+    }
+    const visible = results.slice(0, 20);
+    const labels = visible.map(
+      (pkg) =>
+        `${pkg.name}${pkg.version ? `@${pkg.version}` : ""}${pkg.description ? ` - ${compact(pkg.description, 64)}` : ""}`,
     );
+    const selected = await ctx.ui.select(
+      `npm Pi packages matching "${query}"`,
+      labels,
+    );
+    const index = selected ? labels.indexOf(selected) : -1;
+    const pkg = index >= 0 ? visible[index] : undefined;
+    if (!pkg) return;
+    notify(ctx, formatSearchDetails(pkg), "info");
+    const action = await ctx.ui.select(pkg.name, [
+      "Review trust evidence and install",
+      "Done",
+    ]);
+    if (action === "Review trust evidence and install") {
+      await installCommand(ctx, services, ["install", `npm:${pkg.name}`]);
+    }
   } catch (error) {
     notify(
       ctx,
@@ -975,7 +1027,7 @@ async function interactiveMenu(
     "Help",
   ]);
   if (choice === "List installed packages") return listCommand(ctx, services);
-  if (choice === "Search npm packages") return searchCommand(ctx, []);
+  if (choice === "Search npm packages") return searchCommand(ctx, services, []);
   if (choice === "Install package") {
     const source = await ctx.ui.input(
       "Install managed package",
@@ -1043,7 +1095,7 @@ export async function handleExtmgrCommand(
     if (["list", "installed"].includes(command))
       return listCommand(ctx, services);
     if (command === "search" || command === "remote")
-      return searchCommand(ctx, args);
+      return searchCommand(ctx, services, args);
     if (command === "show") return showCommand(ctx, services, args);
     if (command === "install") return installCommand(ctx, services, args);
     if (command === "remove") return removeCommand(ctx, services, args);

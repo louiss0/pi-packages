@@ -12,6 +12,7 @@ import {
   parsePnpmIgnoredBuilds,
 } from "../src/approvals";
 import {
+  NpmDiscoveryProvider,
   type CommandRunner,
   inspectTarballEntries,
   parsePackageSource,
@@ -93,6 +94,40 @@ describe("package source parsing", () => {
   it("treats ordinary filesystem input as local", () => {
     expect(parsePackageSource("./fixtures/pkg")).toMatchObject({
       type: "local",
+    });
+  });
+});
+
+describe("npm discovery", () => {
+  it("uses the npm registry HTTP search endpoint and preserves result evidence", async () => {
+    const urls: string[] = [];
+    const fetcher = (async (url: string | URL | Request) => {
+      urls.push(String(url));
+      return new Response(
+        JSON.stringify({
+          objects: [
+            {
+              package: {
+                name: "pi-demo",
+                version: "1.2.3",
+                description: "Demo package",
+                date: "2026-01-02T00:00:00.000Z",
+                publisher: { name: "Publisher" },
+                links: { repository: "https://github.com/example/pi-demo" },
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+    const results = await new NpmDiscoveryProvider(fetcher).search("demo", 10);
+    expect(urls[0]).toContain("https://registry.npmjs.org/-/v1/search?");
+    expect(urls[0]).toContain("keywords%3Api-package");
+    expect(results[0]).toMatchObject({
+      name: "pi-demo",
+      publisher: "Publisher",
+      repository: "https://github.com/example/pi-demo",
     });
   });
 });
