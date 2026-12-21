@@ -23,6 +23,11 @@ Slice 1 implements the managed lifecycle core. See:
 - pnpm, Bun, and modern npm use separate trust adapters because their approval
   semantics differ.
 - Update monitoring checks and notifies; it does not silently install updates.
+- Package transformation moves a loose extension, skill, or prompt into a
+  publish-ready package scaffold and installs it in one motion:
+  `/extmgr install <path> [target] --extension-to-package` (or the skill and
+  prompt variants). The file moves rather than copies, so it can never
+  double-load; existing packages absorb new resources without re-scaffolding.
 - Pi self-update keeps the Pi installation itself current: interactive
   sessions are asked once per day at most when a newer release exists, and a
   confirmed update runs `pi update` in the background immediately. It is

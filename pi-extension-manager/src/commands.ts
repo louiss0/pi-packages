@@ -52,6 +52,12 @@ import {
   startPiSelfUpdate,
   writePiSelfUpdateState,
 } from "./self-update";
+import {
+  executeTransformation,
+  planTransformation,
+  transformTypeFromFlags,
+  type TransformResourceType,
+} from "./transform";
 
 export interface CommandServices {
   lifecycle: PiPackageLifecycle;
@@ -442,17 +448,90 @@ async function inspectAndOfferApprovals(
     await decidePending(ctx, services, inventory.pending);
 }
 
+async function transformInstallCommand(
+  ctx: Ctx,
+  services: CommandServices,
+  args: string[],
+  type: TransformResourceType,
+): Promise<void> {
+  const parts = positional(args).filter((part) => part !== "install");
+  const input = parts[0];
+  if (!input) {
+    notify(
+      ctx,
+      `Usage: /extmgr install <resource-file> [target-folder] --${type}-to-package [--project]`,
+      "info",
+    );
+    return;
+  }
+  const scope = scopeFrom(args);
+  const result = await planTransformation({
+    type,
+    input,
+    target: parts[1],
+    cwd: services.cwd,
+    agentDir: services.agentDir,
+  });
+  if (!result.ok) {
+    notify(ctx, result.reason, "error");
+    return;
+  }
+  const { plan } = result;
+  try {
+    const outcome = await executeTransformation(plan);
+    await services.lifecycle.install(plan.targetDir, scope);
+    await appendHistory(services.agentDir, {
+      action: `transform-${type}-install`,
+      outcome: "success",
+      source: plan.targetDir,
+      scope,
+      metadata: {
+        input: plan.inputPath,
+        moved: outcome.moved.length,
+        compose: plan.compose,
+      },
+    });
+    const lines = [
+      plan.compose
+        ? `Added ${type} ${plan.resourceName} to package ${plan.targetDir}.`
+        : `Transformed ${plan.inputPath} into package ${plan.targetDir}.`,
+      ...outcome.moved.map((entry) => `  moved: ${entry}`),
+      `Installed in ${scope} scope. Use /reload to apply.`,
+    ];
+    notify(ctx, lines.join("\n"), "info");
+  } catch (error) {
+    await appendHistory(services.agentDir, {
+      action: `transform-${type}-install`,
+      outcome: "failure",
+      source: plan.targetDir,
+      scope,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    notify(
+      ctx,
+      `Transformation failed: ${error instanceof Error ? error.message : String(error)}`,
+      "error",
+    );
+  }
+}
+
 async function installCommand(
   ctx: Ctx,
   services: CommandServices,
   args: string[],
 ): Promise<void> {
+  const transformType = transformTypeFromFlags(args);
+  if (transformType) {
+    await transformInstallCommand(ctx, services, args, transformType);
+    return;
+  }
   const parts = positional(args).filter((part) => part !== "install");
   const source = parts[0];
   if (!source) {
     notify(
       ctx,
-      "Usage: /extmgr install <npm:|git:|local-source> [--project] [--yes]",
+      "Usage: /extmgr install <npm:|git:|local-source> [--project] [--yes]\n" +
+        "   or: /extmgr install <resource-file> [target-folder] --extension-to-package|--skill-to-package|--prompt-to-package [--project]",
       "info",
     );
     return;

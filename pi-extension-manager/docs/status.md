@@ -5,9 +5,18 @@ Slice 1 is specified in [SPEC.md](SPEC.md), published as
 Pi self-update automation is specified in
 [issue #14](https://github.com/louiss0/pi-packages/issues/14) and
 [ADR 0005](adr/0005-pi-self-update-is-confirmed-at-startup-and-applied-immediately.md).
+Package transformation is specified in
+[issue #15](https://github.com/louiss0/pi-packages/issues/15) and
+[ADR 0006](adr/0006-package-transformation-moves-standalone-resources-into-scaffolded-packages.md).
 
 ## Implemented
 
+- Package transformation: `/extmgr install <path> [target-folder]
+  --extension-to-package|--skill-to-package|--prompt-to-package` moves a
+  standalone resource into a publish-ready package scaffold and installs it
+  as a local source in one motion. Targets inside Pi's top-level resource
+  directories are refused; existing packages receive new resources without
+  re-scaffolding. Trust review is skipped because the user is the author.
 - Pi self-update, enabled by default: interactive sessions check
   `pi.dev/api/latest-version` at most once per day and ask before updating.
   A confirmed update starts a detached `pi update` immediately in the

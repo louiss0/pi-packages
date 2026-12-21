@@ -29,9 +29,10 @@ _Avoid_: level, location
 An extension, skill, prompt, or theme exposed by a Pi package.
 _Avoid_: asset, component
 
-**Standalone extension**:
-An extension file or directory managed outside Pi's package lifecycle.
-_Avoid_: loose extension, unmanaged package
+**Standalone resource**:
+An extension, skill, or prompt file or directory managed outside Pi's package
+lifecycle, loaded directly from a top-level resource directory.
+_Avoid_: loose extension, loose file, unmanaged package
 
 ### Discovery and trust
 
@@ -59,6 +60,12 @@ or denied and the breadth of that decision in the relevant package manager.
 _Avoid_: trust entry, build setting
 
 ### Operations
+
+**Package transformation**:
+The move-and-scaffold operation that converts a standalone resource into a
+package resource of a new or existing Pi package. The resource file leaves
+its original location, so nothing remains to be loaded standalone.
+_Avoid_: conversion, promotion
 
 **Update monitor**:
 The scheduled check-and-notify workflow for managed package updates. It does
