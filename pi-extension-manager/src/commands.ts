@@ -1114,34 +1114,16 @@ async function verifyCommand(
   );
 }
 
-function helpText(): string {
-  return [
-    "/extmgr — managed Pi package lifecycle and build approvals",
-    "",
-    "Commands:",
-    "  /extmgr                         interactive menu",
-    "  /extmgr list|installed          list configured managed packages",
-    "  /extmgr search [query]          search npm Pi packages",
-    "  /extmgr show [filter]           show resolved package resources",
-    "  /extmgr install <source> [--project] [--yes]",
-    "  /extmgr remove <source> [--project] [--yes]",
-    "  /extmgr update [source]         update managed packages",
-    "  /extmgr approvals               review pending build approvals",
-    "  /extmgr approvals approve <pkg> [--name]",
-    "  /extmgr approvals deny <pkg>",
-    "  /extmgr update-monitor status|enable|disable|check [--project]",
-    "  /extmgr history [count]",
-    "  /extmgr path <source> [--project]",
-    "  /extmgr verify <source> [--project]",
-  ].join("\n");
-}
-
 async function interactiveMenu(
   ctx: Ctx,
   services: CommandServices,
 ): Promise<void> {
   if (!ctx.hasUI) {
-    notify(ctx, helpText(), "info");
+    notify(
+      ctx,
+      "The interactive extension manager requires Pi's UI.",
+      "warning",
+    );
     return;
   }
   const choice = await ctx.ui.select("Extension manager", [
@@ -1154,7 +1136,6 @@ async function interactiveMenu(
     "Review build approvals",
     "Check update monitor",
     "History",
-    "Help",
   ]);
   if (choice === "List installed packages") return listCommand(ctx, services);
   if (choice === "Search npm packages") return searchCommand(ctx, services, []);
@@ -1210,7 +1191,6 @@ async function interactiveMenu(
   if (choice === "Check update monitor")
     return updateMonitorCommand(ctx, services, ["check"]);
   if (choice === "History") return historyCommand(ctx, services, []);
-  if (choice === "Help") notify(ctx, helpText(), "info");
 }
 
 export async function handleExtmgrCommand(
@@ -1237,15 +1217,7 @@ export async function handleExtmgrCommand(
     if (command === "history") return historyCommand(ctx, services, args);
     if (command === "path") return pathCommand(ctx, services, args);
     if (command === "verify") return verifyCommand(ctx, services, args);
-    if (command === "help" || command === "--help" || command === "-h") {
-      notify(ctx, helpText(), "info");
-      return;
-    }
-    notify(
-      ctx,
-      `Unknown /extmgr command: ${command}\n${helpText()}`,
-      "warning",
-    );
+    notify(ctx, `Unknown /extmgr command: ${command}`, "warning");
   } catch (error) {
     notify(
       ctx,

@@ -25,8 +25,7 @@ export default function piExtensionManager(pi: ExtensionAPI): void {
   };
 
   pi.registerCommand("extmgr", {
-    description:
-      "Manage Pi packages and package-manager build approvals (/extmgr help)",
+    description: "Manage Pi packages and package-manager build approvals",
     handler: async (args, ctx) => {
       await handleExtmgrCommand(args, ctx, servicesFor(ctx.cwd));
     },
