@@ -258,7 +258,7 @@ export class NpmDiscoveryProvider {
           publisher?: unknown;
           links?: Record<string, unknown>;
         };
-        const publisher = personText(raw.publisher);
+        const publisher = personText(raw.publisher, { includeEmail: false });
         const repository =
           repositoryText(raw.repository) ??
           (typeof raw.links?.["repository"] === "string"
@@ -379,7 +379,10 @@ function repositoryText(value: unknown): string | undefined {
   return undefined;
 }
 
-function personText(value: unknown): string | undefined {
+function personText(
+  value: unknown,
+  options: { includeEmail?: boolean } = {},
+): string | undefined {
   if (typeof value === "string") return value;
   if (value && typeof value === "object") {
     const person = value as {
@@ -394,7 +397,7 @@ function personText(value: unknown): string | undefined {
           ? person.username
           : undefined;
     if (displayName) {
-      return typeof person.email === "string"
+      return options.includeEmail !== false && typeof person.email === "string"
         ? `${displayName} <${person.email}>`
         : displayName;
     }
@@ -404,7 +407,9 @@ function personText(value: unknown): string | undefined {
 
 function peopleText(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const people = value.map(personText).filter((x): x is string => Boolean(x));
+  const people = value
+    .map((person) => personText(person))
+    .filter((x): x is string => Boolean(x));
   return people.length ? people : undefined;
 }
 

@@ -549,7 +549,15 @@ function formatSearchTableCells(
     fitColumn(name, widths.name),
     fitColumn(version, widths.version),
     fitColumn(publisher, widths.publisher),
-  ].join("  ");
+  ].join(" │ ");
+}
+
+function formatSearchTableRule(widths: SearchTableWidths): string {
+  return [
+    "─".repeat(widths.name),
+    "─".repeat(widths.version),
+    "─".repeat(widths.publisher),
+  ].join("─┼─");
 }
 
 function formatSearchTableRow(
@@ -587,6 +595,9 @@ class SearchResultsTableSelect extends Container {
           `  ${formatSearchTableCells("Package", "Version", "Publisher", widths)}`,
         ),
       ),
+    );
+    this.addChild(
+      new Text(theme.fg("dim", `  ${formatSearchTableRule(widths)}`)),
     );
     this.#selectList = new SelectList(
       items,

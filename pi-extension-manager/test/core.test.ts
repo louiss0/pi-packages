@@ -113,7 +113,10 @@ describe("npm discovery", () => {
                 version: "1.2.3",
                 description: "Demo package",
                 date: "2026-01-02T00:00:00.000Z",
-                publisher: { username: "Publisher" },
+                publisher: {
+                  username: "Publisher",
+                  email: "publisher@example.com",
+                },
                 links: { repository: "https://github.com/example/pi-demo" },
               },
             },
