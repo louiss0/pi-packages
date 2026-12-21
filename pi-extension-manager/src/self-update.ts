@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, openSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { gt, gte, valid } from "semver";
 import { appendHistory, stateDir } from "./state";
 
@@ -148,14 +148,60 @@ export async function fetchLatestPiRelease(
   }
 }
 
+export function buildSelfUpdateLauncherContent(
+  command: string,
+  args: string[],
+  logPath: string,
+): string {
+  const quote = (value: string) => `"${value}"`;
+  const commandLine = [command, ...args].map(quote).join(" ");
+  return `@echo off\r\n${commandLine} >> ${quote(logPath)} 2>&1\r\n`;
+}
+
+/**
+ * Windows needs more than Node's detached flag: that leaves the child chain
+ * attached to the spawning console, and closing the terminal kills it with
+ * STATUS_CONTROL_C_EXIT. Routing through Start-Process gives the updater its
+ * own hidden console, independent of the terminal that launched it.
+ */
+function spawnWindowsDetachedPiUpdate(
+  command: string,
+  args: string[],
+  logPath: string,
+  spawnImpl: typeof spawn,
+): boolean {
+  const launcherPath = join(dirname(logPath), "self-update-launcher.cmd");
+  writeFileSync(
+    launcherPath,
+    buildSelfUpdateLauncherContent(command, args, logPath),
+  );
+  // EncodedCommand removes every quoting layer between Node and PowerShell.
+  // Start-Process gives the updater its own hidden console, so closing the
+  // user's terminal cannot reach it; the powershell middleman exits in
+  // under a second and needs no detachment of its own.
+  const psScript = `Start-Process -WindowStyle Hidden -FilePath '${launcherPath.replace(/'/g, "''")}'`;
+  const encoded = Buffer.from(psScript, "utf16le").toString("base64");
+  const child = spawnImpl(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+    { stdio: "ignore", windowsHide: true },
+  );
+  child.on("error", () => {});
+  child.unref();
+  return true;
+}
+
 export function spawnDetachedPiUpdate(
   logPath: string,
   spawnImpl: typeof spawn = spawn,
+  platform: NodeJS.Platform = process.platform,
 ): boolean {
   try {
+    const { command, args } = buildPiUpdateCommand();
+    if (platform === "win32")
+      return spawnWindowsDetachedPiUpdate(command, args, logPath, spawnImpl);
     const fd = openSync(logPath, "a");
     try {
-      const { command, args } = buildPiUpdateCommand();
       const child = spawnImpl(command, args, {
         detached: true,
         stdio: ["ignore", fd, fd],

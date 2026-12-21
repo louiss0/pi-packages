@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   PI_PACKAGE_NAME,
   buildPiUpdateCommand,
+  buildSelfUpdateLauncherContent,
   evaluateFiredOutcome,
   evaluatePiRelease,
   isNewerPiRelease,
@@ -254,5 +255,24 @@ describe("startPiSelfUpdate", () => {
     await startPiSelfUpdate(agentDir, "1.9.0", { spawnImpl: fakeSpawn });
     const state = await readPiSelfUpdateState(agentDir);
     expect(state.lastCheckedAt).toBe("2026-12-21T09:00:00Z");
+  });
+});
+
+describe("buildSelfUpdateLauncherContent", () => {
+  it("quotes every token and redirects output to the log", () => {
+    const content = buildSelfUpdateLauncherContent(
+      "C:/Program Files/node/node.exe",
+      ["C:/pi/cli.js", "update"],
+      "C:/logs/self-update.log",
+    );
+    expect(content).toContain('"C:/Program Files/node/node.exe"');
+    expect(content).toContain('"update"');
+    expect(content).toContain('>> "C:/logs/self-update.log" 2>&1');
+  });
+
+  it("starts with echo off", () => {
+    const content = buildSelfUpdateLauncherContent("pi", ["update"], "log");
+    expect(content.startsWith("@echo off")).toBe(true);
+    expect(content.trimEnd().endsWith("2>&1")).toBe(true);
   });
 });
