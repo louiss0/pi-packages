@@ -23,6 +23,11 @@ Slice 1 implements the managed lifecycle core. See:
 - pnpm, Bun, and modern npm use separate trust adapters because their approval
   semantics differ.
 - Update monitoring checks and notifies; it does not silently install updates.
+- Pi self-update keeps the Pi installation itself current: interactive
+  sessions are asked once per day at most when a newer release exists, and a
+  confirmed update runs `pi update` in the background immediately. It is
+  enabled by default; disabling it means never being asked. Managed packages
+  are never auto-updated.
 - User preferences use `@juanibiapina/pi-extension-settings`; operational state
   stays in package-owned files.
 

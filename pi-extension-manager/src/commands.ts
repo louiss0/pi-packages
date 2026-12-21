@@ -6,6 +6,7 @@ import type {
   ExtensionCommandContext,
   Theme,
 } from "@earendil-works/pi-coding-agent";
+import { VERSION } from "@earendil-works/pi-coding-agent";
 import {
   Container,
   SelectList,
@@ -36,9 +37,21 @@ import {
   readPreferences,
   readUpdateMonitorState,
   shouldRunDailyCheck,
+  writePiSelfUpdateEnabled,
   writeUpdateMonitorEnabled,
   writeUpdateMonitorState,
 } from "./state";
+import {
+  evaluateFiredOutcome,
+  evaluatePiRelease,
+  fetchLatestPiRelease,
+  isPiUpdateInFlight,
+  piSelfUpdateLogPath,
+  type PiSelfUpdateVerdict,
+  readPiSelfUpdateState,
+  startPiSelfUpdate,
+  writePiSelfUpdateState,
+} from "./self-update";
 
 export interface CommandServices {
   lifecycle: PiPackageLifecycle;
@@ -1039,6 +1052,177 @@ async function updateMonitorCommand(
   );
 }
 
+async function evaluateLatestPiRelease(
+  agentDir: string,
+): Promise<PiSelfUpdateVerdict | undefined> {
+  const release = await fetchLatestPiRelease();
+  if (!release) return undefined;
+  const state = await readPiSelfUpdateState(agentDir);
+  await writePiSelfUpdateState(agentDir, {
+    ...state,
+    lastCheckedAt: new Date().toISOString(),
+  });
+  return evaluatePiRelease(release, VERSION);
+}
+
+function migrationNotice(verdict: PiSelfUpdateVerdict): string | undefined {
+  if (verdict.kind !== "migration") return undefined;
+  return `Pi ${verdict.version} is available under a new package name (${verdict.packageName}). Pi self-update never migrates packages — run "pi update" manually.`;
+}
+
+async function promptAndStartPiSelfUpdate(
+  ctx: Pick<ExtensionCommandContext, "ui">,
+  services: CommandServices,
+  version: string,
+): Promise<void> {
+  const confirmed = await ctx.ui.confirm(
+    `Pi ${version} is available`,
+    `Update Pi now? The update runs in the background. This session keeps running ${VERSION}; new launches use the updated Pi.`,
+  );
+  await appendHistory(services.agentDir, {
+    action: "self-update-consent",
+    outcome: "info",
+    metadata: { version, confirmed },
+  });
+  if (!confirmed) return;
+  const started = await startPiSelfUpdate(services.agentDir, version);
+  ctx.ui.notify(
+    started
+      ? `Pi is updating to ${version} in the background. New launches will use it; this session is unaffected.`
+      : `Could not start the Pi updater. Run "pi update" manually; log: ${piSelfUpdateLogPath(services.agentDir)}`,
+    started ? "info" : "warning",
+  );
+}
+
+async function selfUpdateCommand(
+  ctx: Ctx,
+  services: CommandServices,
+  args: string[],
+): Promise<void> {
+  const action =
+    positional(args).filter((part) => part !== "self-update")[0] ?? "status";
+  const scopes = { cwd: services.cwd, agentDir: services.agentDir };
+  if (action === "enable" || action === "disable") {
+    const settingScope = args.includes("--project") ? "project" : "global";
+    writePiSelfUpdateEnabled(action === "enable", scopes, settingScope);
+    await appendHistory(services.agentDir, {
+      action: `self-update-${action}d`,
+      outcome: "success",
+      metadata: { settingScope },
+    });
+    notify(
+      ctx,
+      action === "enable"
+        ? `Pi self-update enabled in ${settingScope} settings. Interactive sessions check once per day and ask before updating.`
+        : `Pi self-update disabled in ${settingScope} settings. You will not be asked or updated.`,
+      "info",
+    );
+    return;
+  }
+  if (action === "check") {
+    const verdict = await evaluateLatestPiRelease(services.agentDir);
+    if (!verdict) {
+      notify(
+        ctx,
+        "Could not check for a Pi release (offline or pi.dev unreachable).",
+        "warning",
+      );
+      return;
+    }
+    const migration = migrationNotice(verdict);
+    if (migration) {
+      notify(ctx, migration, "warning");
+      return;
+    }
+    if (verdict.kind === "up-to-date") {
+      notify(ctx, `Pi is up to date (${VERSION}).`, "info");
+      return;
+    }
+    const state = await readPiSelfUpdateState(services.agentDir);
+    if (isPiUpdateInFlight(state, verdict.version, VERSION)) {
+      notify(
+        ctx,
+        `An update to Pi ${verdict.version} is already running.`,
+        "info",
+      );
+      return;
+    }
+    if (!ctx.hasUI) {
+      notify(
+        ctx,
+        `Pi ${verdict.version} is available. Run "pi update" manually or use /extmgr self-update check in an interactive session.`,
+        "info",
+      );
+      return;
+    }
+    await promptAndStartPiSelfUpdate(ctx, services, verdict.version);
+    return;
+  }
+  const prefs = readPreferences(scopes);
+  const state = await readPiSelfUpdateState(services.agentDir);
+  notify(
+    ctx,
+    [
+      `Pi self-update: ${prefs.piSelfUpdateEnabled ? "enabled" : "disabled"} (asks before updating, once per day at most)`,
+      `Current version: ${VERSION}`,
+      `Last checked: ${state.lastCheckedAt ?? "never"}`,
+      `Update in flight: ${state.fired && isPiUpdateInFlight(state, state.fired.version, VERSION) ? state.fired.version : "none"}`,
+    ].join("\n"),
+    "info",
+  );
+}
+
+async function piSelfUpdateStartup(
+  ctx: Pick<ExtensionCommandContext, "ui" | "mode"> & { cwd: string },
+  services: CommandServices,
+): Promise<void> {
+  if (ctx.mode !== "tui") return;
+  let state = await readPiSelfUpdateState(services.agentDir);
+  if (state.fired) {
+    const fired = state.fired;
+    const outcome = evaluateFiredOutcome(fired, VERSION);
+    if (outcome !== "pending") {
+      state = { ...state, fired: undefined };
+      await writePiSelfUpdateState(services.agentDir, state);
+      if (outcome === "applied") {
+        await appendHistory(services.agentDir, {
+          action: "self-update-applied",
+          outcome: "success",
+          metadata: { version: fired.version },
+        });
+      } else {
+        await appendHistory(services.agentDir, {
+          action: "self-update-failed",
+          outcome: "failure",
+          metadata: { version: fired.version },
+        });
+        ctx.ui.notify(
+          `Pi self-update to ${fired.version} did not complete. Run "pi update" manually or wait for the next daily check. Log: ${piSelfUpdateLogPath(services.agentDir)}`,
+          "warning",
+        );
+      }
+    }
+  }
+  const preferences = readPreferences({
+    cwd: ctx.cwd,
+    agentDir: services.agentDir,
+  });
+  if (!preferences.piSelfUpdateEnabled) return;
+  if (process.env["PI_OFFLINE"] || process.env["PI_SKIP_VERSION_CHECK"]) return;
+  if (!shouldRunDailyCheck({ lastCheckedAt: state.lastCheckedAt })) return;
+  const verdict = await evaluateLatestPiRelease(services.agentDir);
+  if (!verdict) return;
+  const migration = migrationNotice(verdict);
+  if (migration) {
+    ctx.ui.notify(migration, "warning");
+    return;
+  }
+  if (verdict.kind !== "available") return;
+  const fresh = await readPiSelfUpdateState(services.agentDir);
+  if (isPiUpdateInFlight(fresh, verdict.version, VERSION)) return;
+  await promptAndStartPiSelfUpdate(ctx, services, verdict.version);
+}
+
 async function historyCommand(
   ctx: Ctx,
   services: CommandServices,
@@ -1135,6 +1319,7 @@ async function interactiveMenu(
     "Show package resources",
     "Review build approvals",
     "Check update monitor",
+    "Pi self-update",
     "History",
   ]);
   if (choice === "List installed packages") return listCommand(ctx, services);
@@ -1190,6 +1375,8 @@ async function interactiveMenu(
     return approvalsCommand(ctx, services, []);
   if (choice === "Check update monitor")
     return updateMonitorCommand(ctx, services, ["check"]);
+  if (choice === "Pi self-update")
+    return selfUpdateCommand(ctx, services, ["status"]);
   if (choice === "History") return historyCommand(ctx, services, []);
 }
 
@@ -1214,6 +1401,8 @@ export async function handleExtmgrCommand(
     if (command === "approvals") return approvalsCommand(ctx, services, args);
     if (command === "update-monitor" || command === "auto-update")
       return updateMonitorCommand(ctx, services, args);
+    if (command === "self-update")
+      return selfUpdateCommand(ctx, services, args);
     if (command === "history") return historyCommand(ctx, services, args);
     if (command === "path") return pathCommand(ctx, services, args);
     if (command === "verify") return verifyCommand(ctx, services, args);
@@ -1228,9 +1417,10 @@ export async function handleExtmgrCommand(
 }
 
 export async function runStartupChecks(
-  ctx: Pick<ExtensionCommandContext, "ui"> & { cwd: string },
+  ctx: Pick<ExtensionCommandContext, "ui" | "mode"> & { cwd: string },
   services: CommandServices,
 ): Promise<void> {
+  await piSelfUpdateStartup(ctx, services);
   const old = detectOldPlugin(services.agentDir);
   let configuredOldPackage = false;
   try {

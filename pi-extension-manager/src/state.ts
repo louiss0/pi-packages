@@ -84,6 +84,7 @@ export function readSharedBoolean(
 export interface ExtensionManagerPreferences {
   updateMonitorEnabled: boolean;
   updateMonitorFrequency: "daily";
+  piSelfUpdateEnabled: boolean;
 }
 
 export function readPreferences(
@@ -96,7 +97,21 @@ export function readPreferences(
       true,
     ),
     updateMonitorFrequency: "daily",
+    piSelfUpdateEnabled: readSharedBoolean("piSelfUpdateEnabled", scopes, true),
   };
+}
+
+export function writePiSelfUpdateEnabled(
+  enabled: boolean,
+  scopes: SettingsScopes,
+  scope: SharedScope = "global",
+): void {
+  writeSharedSetting(
+    "piSelfUpdateEnabled",
+    enabled ? "true" : "false",
+    scopes,
+    scope,
+  );
 }
 
 export function writeUpdateMonitorEnabled(
@@ -118,6 +133,14 @@ export const SHARED_SETTING_DEFINITIONS: ReadonlyArray<SettingDefinition> = [
     label: "Extension manager update monitor",
     description:
       "Check once per day and notify when managed packages have updates. Updates are never installed automatically.",
+    defaultValue: "true",
+    values: ["true", "false"],
+  },
+  {
+    id: "piSelfUpdateEnabled",
+    label: "Pi self-update",
+    description:
+      "Once per day, interactive sessions ask before applying a newer Pi release with pi update in the background. Same-package releases only; package migrations are never automated. Disable to never be asked.",
     defaultValue: "true",
     values: ["true", "false"],
   },
@@ -173,13 +196,15 @@ export async function readHistory(
 }
 
 export interface UpdateMonitorState {
-  lastCheckedAt?: string;
-  updates?: Array<{
-    source: string;
-    displayName: string;
-    type: string;
-    scope: string;
-  }>;
+  lastCheckedAt?: string | undefined;
+  updates?:
+    | Array<{
+        source: string;
+        displayName: string;
+        type: string;
+        scope: string;
+      }>
+    | undefined;
 }
 
 export function updateMonitorPath(agentDir: string): string {

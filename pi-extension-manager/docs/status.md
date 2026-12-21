@@ -2,9 +2,17 @@
 
 Slice 1 is specified in [SPEC.md](SPEC.md), published as
 [issue #13](https://github.com/louiss0/pi-packages/issues/13).
+Pi self-update automation is specified in
+[issue #14](https://github.com/louiss0/pi-packages/issues/14) and
+[ADR 0005](adr/0005-pi-self-update-is-confirmed-at-startup-and-applied-immediately.md).
 
 ## Implemented
 
+- Pi self-update, enabled by default: interactive sessions check
+  `pi.dev/api/latest-version` at most once per day and ask before updating.
+  A confirmed update starts a detached `pi update` immediately in the
+  background; refusal means not today. Package-name migrations are
+  notify-only. Outcomes are reported at the next launch.
 - Managed npm/git/local install, remove, update, list, show, path, and verify
   commands in global and project scopes through Pi's package lifecycle.
 - npm discovery and registry metadata enrichment behind a provider seam.

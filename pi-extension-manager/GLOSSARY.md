@@ -1,7 +1,8 @@
 # Extension package management
 
 The vocabulary of `/extmgr`, a manager for Pi packages and the trust decisions
-around their dependency lifecycle scripts.
+around their dependency lifecycle scripts, and of the automation that keeps the
+Pi installation itself current.
 
 ## Language
 
@@ -68,6 +69,15 @@ _Avoid_: auto-update, automatic upgrade
 An existing install root whose package-manager shape conflicts with the package
 manager Pi is currently configured to use.
 _Avoid_: broken installation, stale root
+
+### Pi self-update
+
+**Pi self-update**:
+An update of the Pi installation itself, performed by Pi's own update
+machinery after the user confirms a once-daily prompt. Pi is not a managed
+package, so self-update is outside the managed package lifecycle and carries
+no trust review.
+_Avoid_: auto-update, pi upgrade
 
 ## Related documents
 
