@@ -14,7 +14,8 @@
       "!**/tmp",
       "!**/.nx",
       "!pnpm-lock.yaml",
-      "!pi-tiered-subagents/docs/model-matrix.md"
+      "!pi-tiered-subagents/docs/model-matrix.md",
+      "!pi-completion-carapace/fixtures/**"
     ]
   },
   "formatter": {

@@ -1,0 +1,5 @@
+Get-Process
+echo café
+Get-ChildItem -Path C:\Users`
+    -Recurse
+git status

@@ -6,6 +6,14 @@ contexts for cross-package work.
 
 ## Existing sources
 
+### Carapace completion — `pi-completion-carapace`
+
+Read the [Carapace completion glossary](pi-completion-carapace/GLOSSARY.md)
+for the package's vocabulary: shell profile, history entry, raw history
+entry, and flattened command text. Consult its
+[decision records](pi-completion-carapace/docs/adr/) before changing
+completion, history-adapter, or execution contracts.
+
 ### Agent-resource authoring — `pi-agent-resource`
 
 Read the [Agent Resources glossary](pi-agent-resource/GLOSSARY.md)

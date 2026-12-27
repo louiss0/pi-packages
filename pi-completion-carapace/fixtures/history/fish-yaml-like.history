@@ -1,0 +1,10 @@
+- cmd: echo first
+  when: 1700000000
+- cmd: echo café
+  when: 1700000010
+  paths:
+    - /tmp/café
+- cmd: echo one\n  echo two
+  when: 1700000020
+- cmd: echo C:\\tmp
+  when: 1700000030

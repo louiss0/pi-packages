@@ -1,0 +1,6 @@
+: 1700000000:0;echo first
+echo plain
+: 1700000010:0;echo cafƒãƒ‰
+: 1700000020:0;echo one\
+  echo two
+git status
