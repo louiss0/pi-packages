@@ -1075,4 +1075,50 @@ describe("Picker", () => {
     expect(output).toContain("cmd-12");
     expect(output).not.toContain("No matching commands");
   });
+
+  it("matches a lowercase filter anywhere in item text case-insensitively", () => {
+    const picker = new Picker(
+      "commands",
+      {
+        title: "Commands",
+        items: ["Git push origin main", "git status"],
+        itemLimit: 5,
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    for (const character of "push") {
+      picker.handleInput(character);
+    }
+
+    const output = picker.render(120).join("\n");
+
+    expect(output).toContain("Git push origin main");
+    expect(output).not.toContain("git status");
+  });
+
+  it("matches an uppercase-containing filter case-sensitively", () => {
+    const picker = new Picker(
+      "commands",
+      {
+        title: "Commands",
+        items: ["git Push origin main", "git push origin main"],
+        itemLimit: 5,
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    for (const character of "Push") {
+      picker.handleInput(character);
+    }
+
+    const output = picker.render(120).join("\n");
+
+    expect(output).toContain("git Push origin main");
+    expect(output).not.toContain("git push origin main");
+  });
 });

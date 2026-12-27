@@ -470,6 +470,14 @@ type PickerOptions<T extends string> = {
   };
 };
 
+function matchesPickerFilter(item: string, filter: string): boolean {
+  if (filter !== filter.toLowerCase()) {
+    return item.includes(filter);
+  }
+
+  return item.toLowerCase().includes(filter.toLowerCase());
+}
+
 export class Picker<T extends string> implements FormComponent {
   readonly #container = new Container();
   readonly #filterLabel = new Text();
@@ -681,7 +689,9 @@ export class Picker<T extends string> implements FormComponent {
 
   #getVisibleItems() {
     if (this.#Filter.value.length > 0) {
-      return this.#items;
+      return this.#items.filter((item) =>
+        matchesPickerFilter(item, this.#Filter.value),
+      );
     }
 
     return this.#items.slice(0, this.#visibleCount);
@@ -691,7 +701,6 @@ export class Picker<T extends string> implements FormComponent {
     const items = this.#createItems(this.#getVisibleItems());
     const nextSelectList = this.#createSelectList(items);
 
-    nextSelectList.setFilter(this.#Filter.value);
     nextSelectList.setSelectedIndex(this.#selectedIndex);
 
     const selectedItem = nextSelectList.getSelectedItem();
