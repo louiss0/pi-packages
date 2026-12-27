@@ -292,6 +292,9 @@ importers:
       '@earendil-works/pi-tui':
         specifier: 'catalog:'
         version: 1.8.0
+      '@juanibiapina/pi-extension-settings':
+        specifier: 'catalog:'
+        version: 0.10.0(@earendil-works/pi-coding-agent@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(ws@8.23.1)(zod@4.4.3))(@earendil-works/pi-tui@1.8.0)
     devDependencies:
       typescript:
         specifier: 'catalog:'

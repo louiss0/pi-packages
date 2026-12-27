@@ -16,6 +16,7 @@ describe("pi-completion-carapace extension", () => {
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const pi = {
       exec,
+      events: { emit: vi.fn() },
       on: vi.fn((event: string, handler: (...args: unknown[]) => unknown) => {
         handlers.set(event, handler);
       }),
@@ -41,5 +42,29 @@ describe("pi-completion-carapace extension", () => {
     expect(provider.triggerCharacters).toEqual(["!"]);
     expect(exec).toHaveBeenCalledTimes(1);
     expect(exec).toHaveBeenCalledWith("carapace", ["_carapace", "nushell", ""]);
+  });
+  it("registers the explicit shell profile setting", () => {
+    const emit = vi.fn();
+    const pi = {
+      exec: vi.fn(),
+      on: vi.fn(),
+      events: { emit },
+    } as unknown as ExtensionAPI;
+
+    piCompletionCarapace(pi);
+
+    expect(emit).toHaveBeenCalledWith("pi-extension-settings:register", {
+      name: "pi-completion-carapace",
+      settings: [
+        {
+          id: "shellProfile",
+          label: "Shell Profile",
+          description:
+            "Shell used for history matching and direct execution; auto strictly uses the detected launching shell",
+          defaultValue: "auto",
+          values: ["auto", "bash", "nushell", "powershell", "zsh", "fish"],
+        },
+      ],
+    });
   });
 });

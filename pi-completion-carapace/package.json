@@ -34,5 +34,8 @@
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "catalog:",
     "@earendil-works/pi-tui": "catalog:"
+  },
+  "dependencies": {
+    "@juanibiapina/pi-extension-settings": "catalog:"
   }
 }
