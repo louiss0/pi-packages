@@ -26,6 +26,9 @@
     },
     {
       "path": "./pi-extension-manager"
+    },
+    {
+      "path": "./pi-completion-carapace"
     }
   ],
   "compilerOptions": {
