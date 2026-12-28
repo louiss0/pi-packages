@@ -7,7 +7,7 @@ import type {
   ShellHistoryEntry,
   ShellHistoryIssue,
   ShellHistoryReadResult,
-} from "./shell-history";
+} from "./history-entries";
 
 const DEFAULT_FISH_SESSION = "fish";
 const FISH_SESSION_PATTERN = /^[A-Za-z0-9_]+$/;

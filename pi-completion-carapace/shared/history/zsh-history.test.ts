@@ -9,7 +9,13 @@ import {
   ZshHistoryAdapter,
 } from "./zsh-history";
 
-const fixtureDirectory = join(import.meta.dirname, "..", "fixtures", "history");
+const fixtureDirectory = join(
+  import.meta.dirname,
+  "..",
+  "..",
+  "fixtures",
+  "history",
+);
 
 describe("resolveZshHistoryPath", () => {
   it("uses an exported HISTFILE when available", () => {

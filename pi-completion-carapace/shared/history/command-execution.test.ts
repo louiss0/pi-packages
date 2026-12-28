@@ -1,12 +1,8 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import {
-  DEFAULT_MAX_BYTES,
-  DEFAULT_MAX_LINES,
-} from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -15,8 +11,12 @@ import {
   executeShellPlan,
   formatCanonicalOutput,
   formatExecutionNotification,
+  OUTPUT_PREVIEW_MAX_BYTES,
+  OUTPUT_PREVIEW_MAX_LINES,
   parsePositiveSetting,
   resolveOutputLimitSettings,
+  type TailTruncationResult,
+  type TailTruncator,
 } from "./command-execution";
 import type { ShellExecutionPlan } from "./shell-profile";
 
@@ -38,6 +38,27 @@ function argvPlan(
   commandFlag: "-c" | "-Command" = "-c",
 ): ShellExecutionPlan {
   return { kind: "argv", executable, commandFlag };
+}
+
+function tailResult(
+  content: string,
+  overrides: Partial<TailTruncationResult> = {},
+): TailTruncationResult {
+  const lines = content.length === 0 ? 0 : content.split("\n").length;
+  const bytes = Buffer.byteLength(content, "utf8");
+  return {
+    content,
+    truncated: false,
+    totalLines: lines,
+    totalBytes: bytes,
+    outputLines: lines,
+    outputBytes: bytes,
+    ...overrides,
+  };
+}
+
+function passThroughTruncator(): TailTruncator & ReturnType<typeof vi.fn> {
+  return vi.fn((content: string) => tailResult(content));
 }
 
 function mockExecFileResult(result: {
@@ -96,59 +117,27 @@ describe("parsePositiveSetting", () => {
 });
 
 describe("resolveOutputLimitSettings", () => {
-  it("reads shell-neutral output settings with Pi defaults and cwd", () => {
-    const readSetting = vi.fn(
-      (
-        _extensionName: string,
-        settingId: string,
-        defaultValue: string,
-        _options: { cwd: string },
-      ) => (settingId === "maxOutputLines" ? "123" : defaultValue),
-    );
-
-    expect(resolveOutputLimitSettings("/project", readSetting)).toEqual({
+  it("parses raw shell-neutral output settings against supplied defaults", () => {
+    expect(
+      resolveOutputLimitSettings(
+        { maxOutputLines: "123" },
+        { maxOutputLines: 2000, maxOutputBytes: 51200 },
+      ),
+    ).toEqual({
       maxOutputLines: 123,
-      maxOutputBytes: DEFAULT_MAX_BYTES,
+      maxOutputBytes: 51200,
     });
-    expect(readSetting).toHaveBeenCalledWith(
-      "pi-completion-carapace",
-      "maxOutputLines",
-      String(DEFAULT_MAX_LINES),
-      { cwd: "/project" },
-    );
-    expect(readSetting).toHaveBeenCalledWith(
-      "pi-completion-carapace",
-      "maxOutputBytes",
-      String(DEFAULT_MAX_BYTES),
-      { cwd: "/project" },
-    );
   });
 
   it("falls back to defaults for invalid stored values", () => {
-    const readSetting = vi.fn(() => "not-a-number");
-
-    expect(resolveOutputLimitSettings("/project", readSetting)).toEqual({
-      maxOutputLines: DEFAULT_MAX_LINES,
-      maxOutputBytes: DEFAULT_MAX_BYTES,
-    });
-  });
-
-  it("reads local project settings through the default reader", async () => {
-    const directory = await makeTempDirectory();
-    await mkdir(join(directory, ".pi"), { recursive: true });
-    await writeFile(
-      join(directory, ".pi", "settings-extensions.json"),
-      JSON.stringify({
-        "pi-completion-carapace": {
-          maxOutputLines: "17",
-          maxOutputBytes: "900",
-        },
-      }),
-    );
-
-    expect(resolveOutputLimitSettings(directory)).toEqual({
-      maxOutputLines: 17,
-      maxOutputBytes: 900,
+    expect(
+      resolveOutputLimitSettings(
+        { maxOutputLines: "not-a-number", maxOutputBytes: "0" },
+        { maxOutputLines: 2000, maxOutputBytes: 51200 },
+      ),
+    ).toEqual({
+      maxOutputLines: 2000,
+      maxOutputBytes: 51200,
     });
   });
 });
@@ -436,6 +425,7 @@ describe("executeHistoryCommand", () => {
       killed: false,
       truncated: false,
     }));
+    const truncateTail = passThroughTruncator();
 
     const result = await executeHistoryCommand(
       {
@@ -444,11 +434,15 @@ describe("executeHistoryCommand", () => {
         execution: argvPlan(),
         limits: { maxOutputLines: 100, maxOutputBytes: 1000 },
       },
-      { exec },
+      { exec, truncateTail },
     );
 
     expect(exec).toHaveBeenCalledWith("nu", ["-c", "echo hello"], {
       cwd: "/project",
+    });
+    expect(truncateTail).toHaveBeenCalledWith("hello", {
+      maxLines: 100,
+      maxBytes: 1000,
     });
     expect(result).toMatchObject({
       command: "echo hello",
@@ -478,6 +472,7 @@ describe("executeHistoryCommand", () => {
           killed: false,
           truncated: false,
         }),
+        truncateTail: passThroughTruncator(),
       },
     );
 
@@ -504,6 +499,7 @@ describe("executeHistoryCommand", () => {
           killed: false,
           truncated: false,
         }),
+        truncateTail: passThroughTruncator(),
       },
     );
 
@@ -519,6 +515,28 @@ describe("executeHistoryCommand", () => {
       { length: 50 },
       (_, index) => `line-${index + 1}`,
     ).join("\n");
+    const preview = Array.from(
+      { length: 40 },
+      (_, index) => `line-${index + 11}`,
+    ).join("\n");
+    const truncateTail = vi.fn(
+      (content: string, options: { maxLines: number; maxBytes: number }) =>
+        options.maxLines === OUTPUT_PREVIEW_MAX_LINES
+          ? tailResult(preview, {
+              truncated: true,
+              totalLines: 50,
+              totalBytes: Buffer.byteLength(output, "utf8"),
+              outputLines: 40,
+              outputBytes: Buffer.byteLength(preview, "utf8"),
+            })
+          : tailResult(content, {
+              truncated: true,
+              totalLines: 50,
+              totalBytes: Buffer.byteLength(output, "utf8"),
+              outputLines: 5,
+              outputBytes: Buffer.byteLength(output, "utf8"),
+            }),
+    );
 
     const result = await executeHistoryCommand(
       {
@@ -531,6 +549,7 @@ describe("executeHistoryCommand", () => {
         tempDirectory,
         now: () => 1700000000000,
         createUniqueId: () => "fixed-id",
+        truncateTail,
         exec: async () => ({
           stdout: output,
           stderr: "",
@@ -550,11 +569,15 @@ describe("executeHistoryCommand", () => {
     expect(result.outputPath).toBe(expectedPath);
     expect(result.output).toBe(output);
     await expect(readFile(expectedPath, "utf8")).resolves.toBe(output);
+    expect(truncateTail).toHaveBeenNthCalledWith(1, output, {
+      maxLines: 5,
+      maxBytes: 100000,
+    });
+    expect(truncateTail).toHaveBeenNthCalledWith(2, output, {
+      maxLines: OUTPUT_PREVIEW_MAX_LINES,
+      maxBytes: OUTPUT_PREVIEW_MAX_BYTES,
+    });
 
-    const preview = Array.from(
-      { length: 40 },
-      (_, index) => `line-${index + 11}`,
-    ).join("\n");
     expect(result.notification.type).toBe("info");
     expect(result.notification.message).toContain("Executed: echo many");
     expect(result.notification.message).toContain("Exit code: 0");
@@ -573,6 +596,15 @@ describe("executeHistoryCommand", () => {
   it("spills when the byte limit is exceeded first", async () => {
     const tempDirectory = await makeTempDirectory();
     const output = "x".repeat(100);
+    const truncateTail = vi.fn(() =>
+      tailResult(output, {
+        truncated: true,
+        totalLines: 1,
+        totalBytes: 100,
+        outputLines: 1,
+        outputBytes: 100,
+      }),
+    );
 
     const result = await executeHistoryCommand(
       {
@@ -585,6 +617,7 @@ describe("executeHistoryCommand", () => {
         tempDirectory,
         now: () => 123,
         createUniqueId: () => "bytes",
+        truncateTail,
         exec: async () => ({
           stdout: output,
           stderr: "",
@@ -602,46 +635,6 @@ describe("executeHistoryCommand", () => {
     expect(result.notification.message).toContain("Output bytes: 100");
   });
 
-  it("uses resolved settings when limits are not provided", async () => {
-    const tempDirectory = await makeTempDirectory();
-    const readSetting = vi.fn((_extensionName: string, settingId: string) =>
-      settingId === "maxOutputLines" ? "1" : "1000",
-    );
-
-    const result = await executeHistoryCommand(
-      {
-        command: "echo two",
-        cwd: "/project",
-        execution: argvPlan(),
-      },
-      {
-        tempDirectory,
-        readSetting,
-        now: () => 1,
-        createUniqueId: () => "settings",
-        exec: async () => ({
-          stdout: "one\ntwo",
-          stderr: "",
-          code: 0,
-          killed: false,
-          truncated: false,
-        }),
-      },
-    );
-
-    expect(result.limits).toEqual({
-      maxOutputLines: 1,
-      maxOutputBytes: 1000,
-    });
-    expect(result.truncated).toBe(true);
-    expect(readSetting).toHaveBeenCalledWith(
-      "pi-completion-carapace",
-      "maxOutputLines",
-      String(DEFAULT_MAX_LINES),
-      { cwd: "/project" },
-    );
-  });
-
   it("spills to the OS temp directory rather than the project cwd by default", async () => {
     const result = await executeHistoryCommand(
       {
@@ -651,6 +644,15 @@ describe("executeHistoryCommand", () => {
         limits: { maxOutputLines: 1, maxOutputBytes: 1000 },
       },
       {
+        truncateTail: vi.fn((content: string) =>
+          tailResult(content, {
+            truncated: true,
+            totalLines: 2,
+            totalBytes: Buffer.byteLength(content, "utf8"),
+            outputLines: 1,
+            outputBytes: Buffer.byteLength("two", "utf8"),
+          }),
+        ),
         exec: async () => ({
           stdout: "one\ntwo",
           stderr: "",
@@ -683,6 +685,15 @@ describe("executeHistoryCommand", () => {
         tempDirectory,
         now: () => 5,
         createUniqueId: () => "fail",
+        truncateTail: vi.fn((content: string) =>
+          tailResult(content, {
+            truncated: true,
+            totalLines: 2,
+            totalBytes: Buffer.byteLength(content, "utf8"),
+            outputLines: 1,
+            outputBytes: Buffer.byteLength("two", "utf8"),
+          }),
+        ),
         writeSpillFile: async () => {
           throw new Error("disk full");
         },
@@ -721,6 +732,15 @@ describe("executeHistoryCommand", () => {
           {
             tempDirectory,
             now: () => 42,
+            truncateTail: vi.fn((content: string) =>
+              tailResult(content, {
+                truncated: true,
+                totalLines: 2,
+                totalBytes: Buffer.byteLength(content, "utf8"),
+                outputLines: 1,
+                outputBytes: Buffer.byteLength(content, "utf8"),
+              }),
+            ),
             exec: async () => {
               await new Promise((resolve) =>
                 setTimeout(resolve, delays[index]),

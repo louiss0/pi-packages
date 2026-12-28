@@ -1,16 +1,23 @@
 import { spawnSync } from "node:child_process";
 
-import {
-  createLocalBashOperations,
-  type BashOperations,
-} from "@earendil-works/pi-coding-agent";
-import { getSetting } from "@juanibiapina/pi-extension-settings";
-
 export type ShellFamily = "bash" | "nushell" | "powershell" | "zsh" | "fish";
 export type ShellProfileSetting = "auto" | ShellFamily;
 
+export interface ShellBashOperations {
+  exec(
+    command: string,
+    cwd: string,
+    options: {
+      onData: (data: Buffer) => void;
+      signal?: AbortSignal;
+      timeout?: number;
+      env?: NodeJS.ProcessEnv;
+    },
+  ): Promise<{ exitCode: number | null }>;
+}
+
 export type ShellExecutionPlan =
-  | { kind: "bash-operations"; operations: BashOperations }
+  | { kind: "bash-operations"; operations: ShellBashOperations }
   | { kind: "argv"; executable: string; commandFlag: "-c" | "-Command" };
 
 export type ShellExecutionResolution =
@@ -27,8 +34,8 @@ export type ShellExecutionResolution =
     };
 
 export interface ShellExecutionDependencies {
-  createBashOperations: () => BashOperations;
-  findExecutableOnPath: (executable: string) => string | null;
+  createBashOperations: () => ShellBashOperations;
+  findExecutableOnPath?: (executable: string) => string | null;
 }
 
 function defaultFindExecutableOnPath(executable: string): string | null {
@@ -46,13 +53,6 @@ function defaultFindExecutableOnPath(executable: string): string | null {
   return result.stdout.trim().split(/\r?\n/)[0] || null;
 }
 
-function defaultDependencies(): ShellExecutionDependencies {
-  return {
-    createBashOperations: () => createLocalBashOperations(),
-    findExecutableOnPath: defaultFindExecutableOnPath,
-  };
-}
-
 function executableCandidates(family: Exclude<ShellFamily, "bash">): string[] {
   if (family === "powershell") {
     return ["pwsh", "powershell"];
@@ -65,7 +65,7 @@ function executableCandidates(family: Exclude<ShellFamily, "bash">): string[] {
 
 export function resolveShellExecution(
   family: ShellFamily,
-  dependencies: ShellExecutionDependencies = defaultDependencies(),
+  dependencies: ShellExecutionDependencies,
 ): ShellExecutionResolution {
   if (family === "bash") {
     try {
@@ -87,9 +87,11 @@ export function resolveShellExecution(
     }
   }
 
+  const findExecutableOnPath =
+    dependencies.findExecutableOnPath ?? defaultFindExecutableOnPath;
   const candidates = executableCandidates(family);
   for (const candidate of candidates) {
-    const executable = dependencies.findExecutableOnPath(candidate);
+    const executable = findExecutableOnPath(candidate);
     if (executable) {
       return {
         status: "ready",
@@ -185,7 +187,7 @@ export type ShellProfileResolution =
 
 export interface ShellProfileResolutionDependencies
   extends ShellProfileSelectionDependencies {
-  execution?: ShellExecutionDependencies;
+  execution: ShellExecutionDependencies;
 }
 
 export async function resolveShellProfile(
@@ -235,7 +237,7 @@ export type ReadExtensionSetting = (
 ) => string;
 
 export function getConfiguredShellProfile(
-  readSetting: ReadExtensionSetting = getSetting,
+  readSetting: ReadExtensionSetting,
 ): ShellProfileSetting {
   const value = readSetting("pi-completion-carapace", "shellProfile", "auto");
   return SHELL_PROFILE_VALUES.includes(value as ShellProfileSetting)

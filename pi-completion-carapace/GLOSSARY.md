@@ -19,3 +19,15 @@ _Avoid_: unfiltered row, source line
 **Flattened command text**:
 The single-line representation of a multiline history entry used only for picker display and filtering. It is never the text executed after selection.
 _Avoid_: normalized command, execution text
+
+**Extension entrypoint**:
+A file in `extensions/` that default-exports a Pi extension factory and owns all Pi-facing imports and host composition for its feature. The package's only extension entrypoints are `carapace-completion` and `shell-history`.
+_Avoid_: extension module, plugin file
+
+**Pi-facing composition**:
+Entrypoint code that adapts Pi-owned behavior — settings access, editor autocomplete registration, UI picker presentation, notifications, `pi.exec`, Bash operations, truncation, and spill integration — into narrow local values or callbacks for shared implementation.
+_Avoid_: glue code, host layer
+
+**Pi-free shared implementation**:
+Code under `shared/` organized by feature (`completion` and `history`) that has no runtime or type-only imports from Pi packages and receives host behavior through narrow structural interfaces. In this package `shared` means Pi-free package implementation, not only code reused by both features.
+_Avoid_: common code, core library

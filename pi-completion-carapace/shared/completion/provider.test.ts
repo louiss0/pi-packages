@@ -1,9 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
 
-import type {
-  AutocompleteItem,
-  AutocompleteProvider,
-} from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -14,9 +10,11 @@ import {
   CarapaceCommandCatalog,
   createCarapaceCacheKey,
   filterCarapaceCandidates,
-} from "./carapace-completion";
+  type CompletionItem,
+  type CompletionProvider,
+} from "./provider";
 
-function createBaseProvider(): AutocompleteProvider {
+function createBaseProvider(): CompletionProvider {
   return {
     getSuggestions: vi.fn(async () => null),
     applyCompletion: vi.fn((lines, cursorLine, cursorCol) => ({
@@ -197,7 +195,7 @@ describe("BangCommandCompletionProvider", () => {
       createBaseProvider(),
       new CarapaceCommandCatalog(createExec("[]")),
     );
-    const item: AutocompleteItem = { value: "git", label: "git" };
+    const item: CompletionItem = { value: "git", label: "git" };
 
     const result = provider.applyCompletion(["!gi"], 0, 3, item, "gi");
 
@@ -213,7 +211,7 @@ describe("BangCommandCompletionProvider", () => {
       createBaseProvider(),
       new CarapaceCommandCatalog(createExec("[]")),
     );
-    const item: AutocompleteItem = { value: "git", label: "git" };
+    const item: CompletionItem = { value: "git", label: "git" };
 
     const result = provider.applyCompletion(
       ["!gi --verbose"],
@@ -232,7 +230,7 @@ describe("BangCommandCompletionProvider", () => {
       baseProvider,
       new CarapaceCommandCatalog(createExec("[]")),
     );
-    const item: AutocompleteItem = {
+    const item: CompletionItem = {
       value: "src/index.ts",
       label: "src/index.ts",
     };
@@ -347,7 +345,7 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
 
   function providerWith(
     exec: ReturnType<typeof argumentExec>,
-    baseProvider: AutocompleteProvider = createBaseProvider(),
+    baseProvider: CompletionProvider = createBaseProvider(),
     options: ConstructorParameters<
       typeof BangCommandCompletionProvider
     >[3] = {},
@@ -503,7 +501,7 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
 
   it("inserts Carapace values verbatim and preserves suffix text", () => {
     const provider = providerWith(argumentExec("[]"));
-    const item: AutocompleteItem = {
+    const item: CompletionItem = {
       value: "checkout ",
       label: "checkout",
     };
@@ -539,11 +537,11 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
   });
 
   it("falls back to paths on empty explicit-Tab argument results", async () => {
-    const pathItem: AutocompleteItem = {
+    const pathItem: CompletionItem = {
       value: "file.txt ",
       label: "file.txt",
     };
-    const baseProvider: AutocompleteProvider = {
+    const baseProvider: CompletionProvider = {
       getSuggestions: vi.fn(async () => ({
         items: [pathItem],
         prefix: "./fi",
@@ -606,11 +604,11 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
   });
 
   it("falls back to paths for redirection targets only on explicit Tab", async () => {
-    const pathItem: AutocompleteItem = {
+    const pathItem: CompletionItem = {
       value: "./out.txt ",
       label: "out.txt",
     };
-    const baseProvider: AutocompleteProvider = {
+    const baseProvider: CompletionProvider = {
       getSuggestions: vi.fn(async () => ({
         items: [pathItem],
         prefix: "./out",
@@ -661,7 +659,7 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
   });
 
   it("returns null when explicit-Tab path fallback finds nothing", async () => {
-    const baseProvider: AutocompleteProvider = {
+    const baseProvider: CompletionProvider = {
       getSuggestions: vi.fn(async () => null),
       applyCompletion: vi.fn((lines, cursorLine, cursorCol) => ({
         lines,
@@ -773,7 +771,7 @@ describe("Carapace completion hot path", () => {
   }
 
   it("filters unfiltered candidates locally using quoted values, displays, and case config", () => {
-    const items: AutocompleteItem[] = [
+    const items: CompletionItem[] = [
       { value: "checkout ", label: "checkout" },
       { value: '"file with spaces.txt" ', label: "file with spaces.txt" },
       { value: "--cleanup=strip ", label: "strip" },

@@ -23,5 +23,10 @@
     "noImplicitThis": true,
     "types": ["vitest/globals", "node"]
   },
-  "include": ["extensions/**/*.ts"]
+  "include": [
+    "extensions/**/*.ts",
+    "shared/**/*.ts",
+    "test/**/*.ts",
+    "vitest.config.ts"
+  ]
 }

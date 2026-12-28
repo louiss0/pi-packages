@@ -10,7 +10,8 @@ contexts for cross-package work.
 
 Read the [Carapace completion glossary](pi-completion-carapace/GLOSSARY.md)
 for the package's vocabulary: shell profile, history entry, raw history
-entry, and flattened command text. Consult its
+entry, flattened command text, extension entrypoint, Pi-facing composition,
+and Pi-free shared implementation. Consult its
 [decision records](pi-completion-carapace/docs/adr/) before changing
 completion, history-adapter, or execution contracts.
 

@@ -9,7 +9,13 @@ import {
   resolvePowerShellHistoryPath,
 } from "./powershell-history";
 
-const fixtureDirectory = join(import.meta.dirname, "..", "fixtures", "history");
+const fixtureDirectory = join(
+  import.meta.dirname,
+  "..",
+  "..",
+  "fixtures",
+  "history",
+);
 
 describe("resolvePowerShellHistoryPath", () => {
   it("uses APPDATA on Windows", () => {

@@ -4,13 +4,6 @@ import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import {
-  DEFAULT_MAX_BYTES,
-  DEFAULT_MAX_LINES,
-  truncateTail,
-} from "@earendil-works/pi-coding-agent";
-import { getSetting } from "@juanibiapina/pi-extension-settings";
-
 import type { ShellExecutionPlan } from "./shell-profile";
 
 export const EXTENSION_NAME = "pi-completion-carapace";
@@ -21,6 +14,30 @@ export interface OutputLimitSettings {
   maxOutputLines: number;
   maxOutputBytes: number;
 }
+
+export interface RawOutputLimitSettings {
+  maxOutputLines?: string;
+  maxOutputBytes?: string;
+}
+
+export interface OutputLimitDefaults {
+  maxOutputLines: number;
+  maxOutputBytes: number;
+}
+
+export interface TailTruncationResult {
+  content: string;
+  truncated: boolean;
+  totalLines: number;
+  totalBytes: number;
+  outputLines: number;
+  outputBytes: number;
+}
+
+export type TailTruncator = (
+  content: string,
+  options: { maxLines: number; maxBytes: number },
+) => TailTruncationResult;
 
 export interface CommandExecutionResult {
   stdout: string;
@@ -36,31 +53,24 @@ export type ArgvCommandExec = (
   options?: { cwd?: string },
 ) => Promise<CommandExecutionResult>;
 
-export type ReadOutputSetting = (
-  extensionName: string,
-  settingId: string,
-  defaultValue: string,
-  options: { cwd: string },
-) => string;
-
 export interface ShellPlanExecutionDependencies {
   exec?: ArgvCommandExec;
 }
 
 export interface HistoryExecutionDependencies {
   exec?: ArgvCommandExec;
-  readSetting?: ReadOutputSetting;
   tempDirectory?: string;
   writeSpillFile?: (path: string, content: string) => Promise<void>;
   now?: () => number;
   createUniqueId?: () => string;
+  truncateTail: TailTruncator;
 }
 
 export interface ExecuteHistoryCommandOptions {
   command: string;
   cwd: string;
   execution: ShellExecutionPlan;
-  limits?: OutputLimitSettings;
+  limits: OutputLimitSettings;
 }
 
 export interface ExecutionNotification {
@@ -109,21 +119,17 @@ export function parsePositiveSetting(
 }
 
 export function resolveOutputLimitSettings(
-  cwd: string,
-  readSetting: ReadOutputSetting = getSetting,
+  values: RawOutputLimitSettings,
+  defaults: OutputLimitDefaults,
 ): OutputLimitSettings {
   return {
     maxOutputLines: parsePositiveSetting(
-      readSetting(EXTENSION_NAME, "maxOutputLines", String(DEFAULT_MAX_LINES), {
-        cwd,
-      }),
-      DEFAULT_MAX_LINES,
+      values.maxOutputLines,
+      defaults.maxOutputLines,
     ),
     maxOutputBytes: parsePositiveSetting(
-      readSetting(EXTENSION_NAME, "maxOutputBytes", String(DEFAULT_MAX_BYTES), {
-        cwd,
-      }),
-      DEFAULT_MAX_BYTES,
+      values.maxOutputBytes,
+      defaults.maxOutputBytes,
     ),
   };
 }
@@ -283,7 +289,7 @@ async function defaultWriteSpillFile(
 
 export async function executeHistoryCommand(
   options: ExecuteHistoryCommandOptions,
-  dependencies: HistoryExecutionDependencies = {},
+  dependencies: HistoryExecutionDependencies,
 ): Promise<HistoryCommandExecutionResult> {
   const raw = await executeShellPlan(
     options.command,
@@ -291,14 +297,9 @@ export async function executeHistoryCommand(
     options.execution,
     dependencies,
   );
-  const limits =
-    options.limits ??
-    resolveOutputLimitSettings(
-      options.cwd,
-      dependencies.readSetting ?? getSetting,
-    );
+  const limits = options.limits;
   const output = formatCanonicalOutput(raw.stdout, raw.stderr);
-  const truncation = truncateTail(output, {
+  const truncation = dependencies.truncateTail(output, {
     maxLines: limits.maxOutputLines,
     maxBytes: limits.maxOutputBytes,
   });
@@ -328,7 +329,7 @@ export async function executeHistoryCommand(
     };
   }
 
-  const preview = truncateTail(output, {
+  const preview = dependencies.truncateTail(output, {
     maxLines: OUTPUT_PREVIEW_MAX_LINES,
     maxBytes: OUTPUT_PREVIEW_MAX_BYTES,
   });

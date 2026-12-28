@@ -17,7 +17,7 @@ function executableFinder(paths: Partial<Record<string, string>>) {
 }
 
 describe("resolveShellExecution", () => {
-  it("uses Pi Bash operations for the Bash profile", () => {
+  it("uses injected Bash operations for the Bash profile", () => {
     const operations = { exec: vi.fn() };
     const createBashOperations = vi.fn(() => operations);
 
@@ -255,16 +255,7 @@ describe("getConfiguredShellProfile", () => {
 });
 
 describe("shell profile edge coverage", () => {
-  it("resolves Bash through Pi's default local Bash operations", () => {
-    const result = resolveShellExecution("bash");
-
-    expect(result.status).toBe("ready");
-    if (result.status === "ready") {
-      expect(result.execution.kind).toBe("bash-operations");
-    }
-  });
-
-  it("reports Bash unavailable when Pi Bash resolution throws", () => {
+  it("reports Bash unavailable when Bash operations construction throws", () => {
     const result = resolveShellExecution("bash", {
       createBashOperations: () => {
         throw new Error("bash unavailable");
@@ -327,7 +318,9 @@ describe("default PATH executable resolution", () => {
       chmodSync(executable, 0o755);
 
       withControlledPath(directory, () => {
-        const result = resolveShellExecution("fish");
+        const result = resolveShellExecution("fish", {
+          createBashOperations: vi.fn(),
+        });
         expect(result.status).toBe("ready");
         if (result.status === "ready" && result.execution.kind === "argv") {
           expect(result.execution.executable).toBe(executable);
@@ -342,7 +335,9 @@ describe("default PATH executable resolution", () => {
     const directory = mkdtempSync(join(tmpdir(), "pi-completion-empty-path-"));
     try {
       withControlledPath(directory, () => {
-        expect(resolveShellExecution("fish")).toEqual({
+        expect(
+          resolveShellExecution("fish", { createBashOperations: vi.fn() }),
+        ).toEqual({
           status: "unavailable",
           family: "fish",
           reason: "executable-unavailable",

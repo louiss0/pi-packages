@@ -26,8 +26,8 @@
   },
   "pi": {
     "extensions": [
-      "extensions",
-      "extensions/!*.test.ts"
+      "extensions/carapace-completion.ts",
+      "extensions/shell-history.ts"
     ],
     "image": ""
   },

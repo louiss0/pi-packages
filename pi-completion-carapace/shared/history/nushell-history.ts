@@ -5,7 +5,7 @@ import type {
   ShellHistoryEntry,
   ShellHistoryIssue,
   ShellHistoryReadResult,
-} from "./shell-history";
+} from "./history-entries";
 
 const NU_HISTORY_SCRIPT = "history | get command | to json --raw";
 

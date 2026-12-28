@@ -1,17 +1,14 @@
 import { execFile } from "node:child_process";
 
-import type {
-  AutocompleteItem,
-  AutocompleteProvider,
-} from "@earendil-works/pi-tui";
-
 import {
   BangCommandCompletionProvider,
   CarapaceArgumentCompleter,
   CarapaceCommandCatalog,
   filterCarapaceCandidates,
+  type CompletionItem,
+  type CompletionProvider,
   type ExecCommand,
-} from "../extensions/carapace-completion";
+} from "../shared/completion/provider";
 
 const ITERATIONS = 15;
 const LOCAL_FILTER_ITERATIONS = 200;
@@ -68,7 +65,7 @@ function summarize(values: number[]) {
 }
 
 async function measureLocalFilter(
-  items: AutocompleteItem[],
+  items: CompletionItem[],
   partial: string,
 ): Promise<{ maxMs: number; meanMs: number }> {
   const samples: number[] = [];
@@ -91,7 +88,7 @@ async function main() {
 
   const warmSamples: number[] = [];
   let coldMs = 0;
-  let candidates: AutocompleteItem[] = [];
+  let candidates: CompletionItem[] = [];
   for (let index = 0; index <= ITERATIONS; index += 1) {
     const completer = new CarapaceArgumentCompleter(exec, {
       cwd: process.cwd(),
@@ -112,7 +109,7 @@ async function main() {
   const catalog = new CarapaceCommandCatalog(exec);
   await catalog.load();
   const commandItems = catalog.getCached() ?? [];
-  const baseProvider = {
+  const baseProvider: CompletionProvider = {
     getSuggestions: async () => null,
     applyCompletion: (
       lines: string[],
@@ -120,7 +117,7 @@ async function main() {
       cursorCol: number,
     ) => ({ lines, cursorLine, cursorCol }),
     shouldTriggerFileCompletion: () => false,
-  } as unknown as AutocompleteProvider;
+  };
   const provider = new BangCommandCompletionProvider(
     baseProvider,
     catalog,

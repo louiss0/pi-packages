@@ -3,7 +3,13 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-const fixtureDirectory = join(import.meta.dirname, "..", "fixtures", "history");
+const fixtureDirectory = join(
+  import.meta.dirname,
+  "..",
+  "..",
+  "fixtures",
+  "history",
+);
 const backslash = "\\";
 const lf = "\n";
 const crlf = "\r\n";

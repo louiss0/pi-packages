@@ -7,7 +7,7 @@ import type {
   ShellHistoryEntry,
   ShellHistoryIssue,
   ShellHistoryReadResult,
-} from "./shell-history";
+} from "./history-entries";
 
 const META_BYTE = 0x83;
 const EXTENDED_HEADER_PATTERN = /^: (-?\d+):(-?\d+);/;

@@ -5,7 +5,7 @@ export default defineConfig({
   test: {
     environment: "node",
 
-    include: ["extensions/**/*.test.ts"],
+    include: ["shared/**/*.test.ts", "test/**/*.test.ts"],
 
     exclude: ["node_modules", "dist", ".idea", ".git"],
 
@@ -24,14 +24,14 @@ export default defineConfig({
 
       reporter: ["text", "html"],
 
-      include: ["extensions/**/*.ts"],
+      include: ["extensions/**/*.ts", "shared/**/*.ts"],
 
       thresholds: {
         lines: 90,
         branches: 90,
       },
 
-      exclude: ["extensions/**/*.test.ts", "extensions/**/*.d.ts"],
+      exclude: ["**/*.test.ts", "**/*.d.ts"],
     },
   },
 });

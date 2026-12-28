@@ -13,7 +13,13 @@ vi.mock("node:child_process", () => ({
   execFile: vi.fn(),
 }));
 
-const fixtureDirectory = join(import.meta.dirname, "..", "fixtures", "history");
+const fixtureDirectory = join(
+  import.meta.dirname,
+  "..",
+  "..",
+  "fixtures",
+  "history",
+);
 const fixture = readFileSync(
   join(fixtureDirectory, "nushell-structured-output.json"),
   "utf8",

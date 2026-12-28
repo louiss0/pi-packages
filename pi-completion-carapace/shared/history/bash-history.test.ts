@@ -9,7 +9,13 @@ import {
   resolveBashHistoryPath,
 } from "./bash-history";
 
-const fixtureDirectory = join(import.meta.dirname, "..", "fixtures", "history");
+const fixtureDirectory = join(
+  import.meta.dirname,
+  "..",
+  "..",
+  "fixtures",
+  "history",
+);
 
 describe("resolveBashHistoryPath", () => {
   it("uses an exported HISTFILE when available", () => {

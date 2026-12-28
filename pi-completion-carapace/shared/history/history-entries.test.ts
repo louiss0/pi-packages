@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   flattenHistoryCommand,
   normalizeHistoryEntries,
-} from "./shell-history";
+} from "./history-entries";
 
 describe("flattenHistoryCommand", () => {
   it("uses a visible line-break glyph for picker display text", () => {

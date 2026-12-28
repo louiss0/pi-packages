@@ -9,7 +9,13 @@ import {
   resolveFishHistoryPath,
 } from "./fish-history";
 
-const fixtureDirectory = join(import.meta.dirname, "..", "fixtures", "history");
+const fixtureDirectory = join(
+  import.meta.dirname,
+  "..",
+  "..",
+  "fixtures",
+  "history",
+);
 
 describe("resolveFishHistoryPath", () => {
   it("uses the default fish data location and session", () => {

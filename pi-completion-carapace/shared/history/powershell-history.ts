@@ -7,7 +7,7 @@ import type {
   ShellHistoryEntry,
   ShellHistoryIssue,
   ShellHistoryReadResult,
-} from "./shell-history";
+} from "./history-entries";
 
 export type PowerShellPlatform = "windows" | "posix";
 
