@@ -6,13 +6,19 @@ on:
       - main
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   actions: read
   contents: read
 
 jobs:
-  main:
+  validate:
     runs-on: ubuntu-latest
+    env:
+      NX_DAEMON: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -21,23 +27,61 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-        with:
-          version: 11.17.0
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: 26.14.0
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Derive Nx SHAs
+        id: nx-shas
         uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c
+        with:
+          set-environment-variables-for-job: false
+          lookup-strategy: per-commit
 
-      - name: Run affected Format checks
-        run: pnpm exec nx affected -t check
+      - name: Restore Nx cache
+        id: nx-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.nx
+          key: nx-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', '.node-version') }}-${{ github.sha }}
+          restore-keys: |
+            nx-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', '.node-version') }}-
 
-      - name: Run affected checks
-        run: pnpm exec nx affected -t lint test build typecheck metadata
+      - name: Run formatting checks
+        shell: bash
+        run: |
+          if [ "${{ steps.nx-shas.outputs.noPreviousBuild }}" = "true" ]; then
+            echo "No previous successful CI run found; running check for all projects"
+            pnpm exec nx run-many --targets=check --outputStyle=static-failures-only
+          else
+            pnpm exec nx affected --targets=check \
+              --base="${{ steps.nx-shas.outputs.base }}" \
+              --head="${{ steps.nx-shas.outputs.head }}" \
+              --outputStyle=static-failures-only
+          fi
+
+      - name: Run validation checks
+        shell: bash
+        run: |
+          if [ "${{ steps.nx-shas.outputs.noPreviousBuild }}" = "true" ]; then
+            echo "No previous successful CI run found; running validation for all projects"
+            pnpm exec nx run-many --targets=lint,typecheck,test,metadata --outputStyle=static-failures-only
+          else
+            pnpm exec nx affected --targets=lint,typecheck,test,metadata \
+              --base="${{ steps.nx-shas.outputs.base }}" \
+              --head="${{ steps.nx-shas.outputs.head }}" \
+              --outputStyle=static-failures-only
+          fi
+
+      - name: Save Nx cache
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nx-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.nx
+          key: ${{ steps.nx-cache.outputs.cache-primary-key }}
