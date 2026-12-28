@@ -36,6 +36,7 @@
     "@earendil-works/pi-tui": "catalog:"
   },
   "dependencies": {
+    "@code-fixer-23/pi-form-components": "workspace:*",
     "@juanibiapina/pi-extension-settings": "catalog:"
   }
 }

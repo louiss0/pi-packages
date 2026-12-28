@@ -21,6 +21,7 @@ describe("pi-completion-carapace extension", () => {
     const pi = {
       exec,
       events: { emit: vi.fn() },
+      registerShortcut: vi.fn(),
       on: vi.fn((event: string, handler: (...args: unknown[]) => unknown) => {
         handlers.set(event, handler);
       }),
@@ -49,14 +50,20 @@ describe("pi-completion-carapace extension", () => {
   });
   it("registers the explicit shell profile setting", () => {
     const emit = vi.fn();
+    const registerShortcut = vi.fn();
     const pi = {
       exec: vi.fn(),
       on: vi.fn(),
+      registerShortcut,
       events: { emit },
     } as unknown as ExtensionAPI;
 
     piCompletionCarapace(pi);
 
+    expect(registerShortcut).toHaveBeenCalledWith("ctrl+h", {
+      description: "Show recent shell history",
+      handler: expect.any(Function),
+    });
     expect(emit).toHaveBeenCalledWith("pi-extension-settings:register", {
       name: "pi-completion-carapace",
       settings: [

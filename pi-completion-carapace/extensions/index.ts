@@ -9,6 +9,7 @@ import {
   BangCommandCompletionProvider,
   CarapaceCommandCatalog,
 } from "./carapace-completion";
+import { createHistoryShortcutHandler } from "./history-picker";
 import { SHELL_PROFILE_VALUES } from "./shell-profile";
 
 const extensionSettings = [
@@ -40,6 +41,11 @@ export default function piCompletionCarapace(pi: ExtensionAPI) {
   pi.events.emit("pi-extension-settings:register", {
     name: "pi-completion-carapace",
     settings: [...extensionSettings],
+  });
+
+  pi.registerShortcut("ctrl+h", {
+    description: "Show recent shell history",
+    handler: createHistoryShortcutHandler(pi),
   });
 
   pi.on("session_start", (_event, ctx) => {
