@@ -131,7 +131,7 @@ function identityCandidates(
 
 function isLegacyWindowsWslBash(executablePath: string): boolean {
   const parts = executablePath
-    .split(/[\/]/)
+    .split("/")
     .filter(Boolean)
     .map((part) => part.toLowerCase());
   return (
@@ -493,25 +493,27 @@ export async function collectLinuxProcfsRows(options: {
         name: status.name,
       };
 
-      try {
-        row.executablePath = await readlink(join(processRoot, "exe"));
-      } catch {}
+      const executablePath = await readlink(join(processRoot, "exe")).catch(
+        () => undefined,
+      );
+      if (executablePath !== undefined) {
+        row.executablePath = executablePath;
+      }
 
-      try {
-        const argv = parseProcCmdline(
-          await readFile(join(processRoot, "cmdline")),
-        );
+      const cmdline = await readFile(join(processRoot, "cmdline")).catch(
+        () => undefined,
+      );
+      if (cmdline !== undefined) {
+        const argv = parseProcCmdline(cmdline);
         if (argv) {
           row.argv = argv;
         }
-      } catch {}
+      }
 
-      try {
-        const processStat = await stat(processRoot);
-        if (processStat.birthtimeMs > 0) {
-          row.createdAt = processStat.birthtimeMs;
-        }
-      } catch {}
+      const processStat = await stat(processRoot).catch(() => undefined);
+      if (processStat && processStat.birthtimeMs > 0) {
+        row.createdAt = processStat.birthtimeMs;
+      }
 
       rows.push(row);
       if (row.ppid <= 1) {

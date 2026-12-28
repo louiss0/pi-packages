@@ -367,7 +367,7 @@ export class CarapaceArgumentCompleter {
     const generation = this.#generation;
     const controller = new AbortController();
     const promise = (async () => {
-      let items: CompletionItem[] = [];
+      let items: CompletionItem[];
       try {
         const result = await this.exec(
           "carapace",

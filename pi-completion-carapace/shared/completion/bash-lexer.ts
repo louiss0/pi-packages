@@ -389,7 +389,6 @@ function scanBashText(
 
     if (character === "#" && !wordStarted) {
       isComment = true;
-      index = text.length;
       break;
     }
 
