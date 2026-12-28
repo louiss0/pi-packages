@@ -8,6 +8,7 @@ import type { SettingDefinition } from "@juanibiapina/pi-extension-settings";
 import {
   BangCommandCompletionProvider,
   CarapaceCommandCatalog,
+  createCarapaceExec,
 } from "./carapace-completion";
 import { createHistoryShortcutHandler } from "./history-picker";
 import { SHELL_PROFILE_VALUES } from "./shell-profile";
@@ -49,9 +50,12 @@ export default function piCompletionCarapace(pi: ExtensionAPI) {
   });
 
   pi.on("session_start", (_event, ctx) => {
-    const commandCatalog = new CarapaceCommandCatalog((command, args) =>
-      pi.exec(command, args),
+    const carapaceExec = createCarapaceExec((command, args, options) =>
+      options === undefined
+        ? pi.exec(command, args)
+        : pi.exec(command, args, options),
     );
+    const commandCatalog = new CarapaceCommandCatalog(carapaceExec);
     commandCatalog.prefetch();
 
     ctx.ui.addAutocompleteProvider(
@@ -59,7 +63,8 @@ export default function piCompletionCarapace(pi: ExtensionAPI) {
         new BangCommandCompletionProvider(
           current,
           commandCatalog,
-          (command, args) => pi.exec(command, args),
+          carapaceExec,
+          { cwd: ctx.cwd },
         ),
     );
   });

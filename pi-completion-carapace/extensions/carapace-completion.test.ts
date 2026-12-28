@@ -8,7 +8,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   BangCommandCompletionProvider,
+  CARAPACE_ARGUMENT_CACHE_TTL_MS,
+  CARAPACE_COMMAND_CATALOG_TTL_MS,
+  CARAPACE_EMPTY_CACHE_TTL_MS,
   CarapaceCommandCatalog,
+  createCarapaceCacheKey,
+  filterCarapaceCandidates,
 } from "./carapace-completion";
 
 function createBaseProvider(): AutocompleteProvider {
@@ -48,9 +53,11 @@ describe("BangCommandCompletionProvider", () => {
         },
       ]),
     );
+    const catalog = new CarapaceCommandCatalog(exec);
+    await catalog.load();
     const provider = new BangCommandCompletionProvider(
       createBaseProvider(),
-      new CarapaceCommandCatalog(exec),
+      catalog,
     );
 
     const suggestions = await provider.getSuggestions(
@@ -79,9 +86,11 @@ describe("BangCommandCompletionProvider", () => {
         { value: "nu", display: "nu" },
       ]),
     );
+    const catalog = new CarapaceCommandCatalog(exec);
+    await catalog.load();
     const provider = new BangCommandCompletionProvider(
       createBaseProvider(),
-      new CarapaceCommandCatalog(exec),
+      catalog,
     );
 
     const first = await provider.getSuggestions(
@@ -106,9 +115,11 @@ describe("BangCommandCompletionProvider", () => {
 
   it("supports double-bang prompts and leading whitespace", async () => {
     const exec = createExec(JSON.stringify([{ value: "git", display: "git" }]));
+    const catalog = new CarapaceCommandCatalog(exec);
+    await catalog.load();
     const provider = new BangCommandCompletionProvider(
       createBaseProvider(),
-      new CarapaceCommandCatalog(exec),
+      catalog,
     );
 
     const suggestions = await provider.getSuggestions(
@@ -130,9 +141,11 @@ describe("BangCommandCompletionProvider", () => {
         { value: "git", display: "git" },
       ]),
     );
+    const catalog = new CarapaceCommandCatalog(exec);
+    await catalog.load();
     const provider = new BangCommandCompletionProvider(
       createBaseProvider(),
-      new CarapaceCommandCatalog(exec),
+      catalog,
     );
 
     const suggestions = await provider.getSuggestions(
@@ -313,23 +326,67 @@ describe("CarapaceCommandCatalog", () => {
 
 describe("BangCommandCompletionProvider full command-line completion", () => {
   function argumentExec(stdout: string) {
-    return vi.fn(async (_command: string, _args: string[]) => ({
-      stdout,
-      stderr: "",
-      code: 0,
-      killed: false,
-      truncated: false,
-    }));
+    return vi.fn(
+      async (
+        _command: string,
+        _args: string[],
+        _options?: {
+          cwd?: string;
+          env?: NodeJS.ProcessEnv;
+          signal?: AbortSignal;
+        },
+      ) => ({
+        stdout,
+        stderr: "",
+        code: 0,
+        killed: false,
+        truncated: false,
+      }),
+    );
   }
 
   function providerWith(
     exec: ReturnType<typeof argumentExec>,
     baseProvider: AutocompleteProvider = createBaseProvider(),
+    options: ConstructorParameters<
+      typeof BangCommandCompletionProvider
+    >[3] = {},
   ) {
     return new BangCommandCompletionProvider(
       baseProvider,
       new CarapaceCommandCatalog(exec),
       exec,
+      options,
+    );
+  }
+
+  function expectArgumentCall(
+    exec: ReturnType<typeof argumentExec>,
+    args: string[],
+  ) {
+    expect(exec).toHaveBeenCalledWith(
+      "carapace",
+      args,
+      expect.objectContaining({
+        cwd: expect.any(String),
+        env: expect.objectContaining({ CARAPACE_UNFILTERED: "1" }),
+        signal: expect.any(AbortSignal),
+      }),
+    );
+  }
+
+  function expectLastArgumentCall(
+    exec: ReturnType<typeof argumentExec>,
+    args: string[],
+  ) {
+    expect(exec).toHaveBeenLastCalledWith(
+      "carapace",
+      args,
+      expect.objectContaining({
+        cwd: expect.any(String),
+        env: expect.objectContaining({ CARAPACE_UNFILTERED: "1" }),
+        signal: expect.any(AbortSignal),
+      }),
     );
   }
 
@@ -350,12 +407,7 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
       force: true,
     });
 
-    expect(exec).toHaveBeenCalledWith("carapace", [
-      "git",
-      "nushell",
-      "git",
-      "che",
-    ]);
+    expectArgumentCall(exec, ["git", "nushell", "git", "che"]);
     expect(suggestions).toEqual({
       items: [
         {
@@ -388,15 +440,10 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
     const options = { signal: new AbortController().signal, force: true };
 
     await provider.getSuggestions(["!echo hi | git com"], 0, 18, options);
-    expect(exec).toHaveBeenLastCalledWith("carapace", [
-      "git",
-      "nushell",
-      "git",
-      "com",
-    ]);
+    expectLastArgumentCall(exec, ["git", "nushell", "git", "com"]);
 
     await provider.getSuggestions(["!git commit --cleanup="], 0, 22, options);
-    expect(exec).toHaveBeenLastCalledWith("carapace", [
+    expectLastArgumentCall(exec, [
       "git",
       "nushell",
       "git",
@@ -405,13 +452,7 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
     ]);
 
     await provider.getSuggestions(["!git checkout "], 0, 14, options);
-    expect(exec).toHaveBeenLastCalledWith("carapace", [
-      "git",
-      "nushell",
-      "git",
-      "checkout",
-      "",
-    ]);
+    expectLastArgumentCall(exec, ["git", "nushell", "git", "checkout", ""]);
   });
 
   it("strips .exe from the completer and command word", async () => {
@@ -423,12 +464,7 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
       force: true,
     });
 
-    expect(exec).toHaveBeenCalledWith("carapace", [
-      "git",
-      "nushell",
-      "git",
-      "che",
-    ]);
+    expectArgumentCall(exec, ["git", "nushell", "git", "che"]);
   });
 
   it("completes quoted words with the unquoted token", async () => {
@@ -444,12 +480,7 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
       force: true,
     });
 
-    expect(exec).toHaveBeenCalledWith("carapace", [
-      "cat",
-      "nushell",
-      "cat",
-      "file w",
-    ]);
+    expectArgumentCall(exec, ["cat", "nushell", "cat", "file w"]);
     expect(suggestions?.prefix).toBe("file w");
   });
 
@@ -466,12 +497,7 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
       { signal: new AbortController().signal, force: true },
     );
 
-    expect(exec).toHaveBeenCalledWith("carapace", [
-      "git",
-      "nushell",
-      "git",
-      "che",
-    ]);
+    expectArgumentCall(exec, ["git", "nushell", "git", "che"]);
     expect(suggestions?.items[0]?.value).toBe("checkout ");
   });
 
@@ -540,12 +566,7 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
       options,
     );
 
-    expect(exec).toHaveBeenCalledWith("carapace", [
-      "cat",
-      "nushell",
-      "cat",
-      "./fi",
-    ]);
+    expectArgumentCall(exec, ["cat", "nushell", "cat", "./fi"]);
     expect(baseProvider.getSuggestions).toHaveBeenCalledWith(
       ["!cat ./fi"],
       0,
@@ -692,7 +713,13 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
     const exec = argumentExec(
       JSON.stringify([{ value: "git", display: "git" }]),
     );
-    const provider = providerWith(exec);
+    const catalog = new CarapaceCommandCatalog(exec);
+    await catalog.load();
+    const provider = new BangCommandCompletionProvider(
+      createBaseProvider(),
+      catalog,
+      exec,
+    );
 
     const suggestions = await provider.getSuggestions(
       ["!echo hi | gi"],
@@ -704,6 +731,538 @@ describe("BangCommandCompletionProvider full command-line completion", () => {
     expect(exec).toHaveBeenCalledWith("carapace", ["_carapace", "nushell", ""]);
     expect(suggestions?.prefix).toBe("gi");
     expect(suggestions?.items.map((item) => item.value)).toEqual(["git"]);
+  });
+});
+
+describe("Carapace completion hot path", () => {
+  interface Deferred<T> {
+    promise: Promise<T>;
+    resolve: (value: T) => void;
+  }
+
+  function deferred<T>(): Deferred<T> {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((resolvePromise) => {
+      resolve = resolvePromise;
+    });
+    return { promise, resolve };
+  }
+
+  function result(stdout: string) {
+    return {
+      stdout,
+      stderr: "",
+      code: 0,
+      killed: false,
+      truncated: false,
+    };
+  }
+
+  function providerWithExec(
+    exec: ReturnType<typeof vi.fn>,
+    options: ConstructorParameters<
+      typeof BangCommandCompletionProvider
+    >[3] = {},
+  ) {
+    return new BangCommandCompletionProvider(
+      createBaseProvider(),
+      new CarapaceCommandCatalog(exec as never),
+      exec as never,
+      options,
+    );
+  }
+
+  it("filters unfiltered candidates locally using quoted values, displays, and case config", () => {
+    const items: AutocompleteItem[] = [
+      { value: "checkout ", label: "checkout" },
+      { value: '"file with spaces.txt" ', label: "file with spaces.txt" },
+      { value: "--cleanup=strip ", label: "strip" },
+      { value: "Git push ", label: "Git push" },
+    ];
+
+    expect(
+      filterCarapaceCandidates(items, "che", {}).map((item) => item.value),
+    ).toEqual(["checkout "]);
+    expect(
+      filterCarapaceCandidates(items, "file w", {}).map((item) => item.value),
+    ).toEqual(['"file with spaces.txt" ']);
+    expect(
+      filterCarapaceCandidates(items, "--cleanup=s", {}).map(
+        (item) => item.value,
+      ),
+    ).toEqual(["--cleanup=strip "]);
+    expect(
+      filterCarapaceCandidates(items, "git", {}).map((item) => item.value),
+    ).toEqual([]);
+    expect(
+      filterCarapaceCandidates(items, "git", { CARAPACE_MATCH: "1" }).map(
+        (item) => item.value,
+      ),
+    ).toEqual(["Git push "]);
+    expect(
+      filterCarapaceCandidates(items, "GIT", { CASE_INSENSITIVE: "1" }).map(
+        (item) => item.value,
+      ),
+    ).toEqual(["Git push "]);
+    expect(filterCarapaceCandidates(items, "", {})).toEqual(items);
+  });
+
+  it("builds cache keys from structural context excluding growing partials", () => {
+    const env: NodeJS.ProcessEnv = { PATH: "/bin", CARAPACE_MATCH: "" };
+    const base = createCarapaceCacheKey(["git", "che"], "/project", env);
+
+    expect(createCarapaceCacheKey(["git", "chec"], "/project", env)).toBe(base);
+    expect(
+      createCarapaceCacheKey(["git", "checkout", ""], "/project", env),
+    ).not.toBe(base);
+    expect(createCarapaceCacheKey(["git", "che"], "/other", env)).not.toBe(
+      base,
+    );
+    expect(
+      createCarapaceCacheKey(["git", "che"], "/project", {
+        ...env,
+        CARAPACE_MATCH: "1",
+      }),
+    ).not.toBe(base);
+    expect(createCarapaceCacheKey(["git.exe", "che"], "/project", env)).toBe(
+      base,
+    );
+    expect(createCarapaceCacheKey(["git", "sub/fi"], "/project", env)).not.toBe(
+      createCarapaceCacheKey(["git", "sub"], "/project", env),
+    );
+    expect(createCarapaceCacheKey(["git", "sub/fi"], "/project", env)).toBe(
+      createCarapaceCacheKey(["git", "sub/f"], "/project", env),
+    );
+    expect(
+      createCarapaceCacheKey(["git", "--cleanup=s"], "/project", env),
+    ).toBe(createCarapaceCacheKey(["git", "--cleanup=st"], "/project", env));
+    expect(
+      createCarapaceCacheKey(["git", "--cleanup="], "/project", env),
+    ).not.toBe(createCarapaceCacheKey(["git", "--cl"], "/project", env));
+  });
+
+  it("fetches unfiltered candidates once per structural context and refilters locally", async () => {
+    const exec = vi.fn(async () =>
+      result(
+        JSON.stringify([
+          { value: "checkout ", display: "checkout" },
+          { value: "cherry ", display: "cherry" },
+          { value: "status ", display: "status" },
+        ]),
+      ),
+    );
+    const provider = providerWithExec(exec, {
+      cwd: "/project",
+      env: { PATH: "/bin" },
+      now: () => 0,
+    });
+    const options = {
+      signal: new AbortController().signal,
+      force: true,
+    };
+
+    const first = await provider.getSuggestions(["!git che"], 0, 8, options);
+    const second = await provider.getSuggestions(["!git chec"], 0, 9, options);
+
+    expect(first?.items.map((item) => item.value)).toEqual([
+      "checkout ",
+      "cherry ",
+    ]);
+    expect(second?.items.map((item) => item.value)).toEqual(["checkout "]);
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(exec).toHaveBeenCalledWith(
+      "carapace",
+      ["git", "nushell", "git", "che"],
+      expect.objectContaining({
+        cwd: "/project",
+        env: expect.objectContaining({
+          PATH: "/bin",
+          CARAPACE_UNFILTERED: "1",
+        }),
+        signal: expect.any(AbortSignal),
+      }),
+    );
+  });
+
+  it("expires non-empty argument cache entries after the argument TTL", async () => {
+    let now = 0;
+    let call = 0;
+    const exec = vi.fn(async () => {
+      call += 1;
+      const value = call === 1 ? "checkout " : "checkout-new ";
+      return result(JSON.stringify([{ value, display: value.trim() }]));
+    });
+    const provider = providerWithExec(exec, {
+      cwd: "/project",
+      now: () => now,
+    });
+    const options = { signal: new AbortController().signal, force: true };
+
+    await provider.getSuggestions(["!git che"], 0, 8, options);
+    now += CARAPACE_ARGUMENT_CACHE_TTL_MS - 1;
+    await provider.getSuggestions(["!git chec"], 0, 9, options);
+    expect(exec).toHaveBeenCalledTimes(1);
+
+    now += 2;
+    const refreshed = await provider.getSuggestions(
+      ["!git chec"],
+      0,
+      9,
+      options,
+    );
+    expect(exec).toHaveBeenCalledTimes(2);
+    expect(refreshed?.items.map((item) => item.value)).toEqual([
+      "checkout-new ",
+    ]);
+  });
+
+  it("caches empty argument results only briefly", async () => {
+    let now = 0;
+    const exec = vi.fn(async () => result("[]"));
+    const provider = providerWithExec(exec, {
+      cwd: "/project",
+      now: () => now,
+    });
+    const options = { signal: new AbortController().signal, force: true };
+
+    await provider.getSuggestions(["!git che"], 0, 8, options);
+    now += CARAPACE_EMPTY_CACHE_TTL_MS - 1;
+    await provider.getSuggestions(["!git chec"], 0, 9, options);
+    expect(exec).toHaveBeenCalledTimes(1);
+
+    now += 2;
+    await provider.getSuggestions(["!git chec"], 0, 9, options);
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it("invalidates cached candidates when the structural context changes", async () => {
+    const exec = vi.fn(async () =>
+      result(JSON.stringify([{ value: "checkout ", display: "checkout" }])),
+    );
+    const provider = providerWithExec(exec, {
+      cwd: "/project",
+      now: () => 0,
+    });
+    const options = { signal: new AbortController().signal, force: true };
+
+    await provider.getSuggestions(["!git che"], 0, 8, options);
+    await provider.getSuggestions(["!git checkout "], 0, 14, options);
+    await provider.getSuggestions(["!git che"], 0, 8, options);
+
+    expect(exec).toHaveBeenCalledTimes(3);
+  });
+
+  it("coalesces duplicate in-flight requests for the same cache key", async () => {
+    const pending = deferred<ReturnType<typeof result>>();
+    const exec = vi.fn(() => pending.promise);
+    const provider = providerWithExec(exec, {
+      cwd: "/project",
+      now: () => 0,
+    });
+    const options = { signal: new AbortController().signal, force: true };
+
+    const firstPromise = provider.getSuggestions(["!git che"], 0, 8, options);
+    const secondPromise = provider.getSuggestions(["!git chec"], 0, 9, options);
+    expect(exec).toHaveBeenCalledTimes(1);
+
+    pending.resolve(
+      result(
+        JSON.stringify([
+          { value: "checkout ", display: "checkout" },
+          { value: "cherry ", display: "cherry" },
+        ]),
+      ),
+    );
+    const [first, second] = await Promise.all([firstPromise, secondPromise]);
+
+    expect(first?.items.map((item) => item.value)).toEqual([
+      "checkout ",
+      "cherry ",
+    ]);
+    expect(second?.items.map((item) => item.value)).toEqual(["checkout "]);
+  });
+
+  it("cancels older generations and never applies stale results", async () => {
+    const firstPending = deferred<ReturnType<typeof result>>();
+    const secondPending = deferred<ReturnType<typeof result>>();
+    const signals: Array<AbortSignal | undefined> = [];
+    const exec = vi.fn(
+      (
+        _command: string,
+        _args: string[],
+        options?: { signal?: AbortSignal },
+      ) => {
+        signals.push(options?.signal);
+        return signals.length === 1
+          ? firstPending.promise
+          : secondPending.promise;
+      },
+    );
+    const provider = providerWithExec(exec, {
+      cwd: "/project",
+      now: () => 0,
+    });
+    const options = { signal: new AbortController().signal, force: true };
+
+    const firstPromise = provider.getSuggestions(["!git che"], 0, 8, options);
+    expect(signals[0]?.aborted).toBe(false);
+    const secondPromise = provider.getSuggestions(
+      ["!git checkout "],
+      0,
+      14,
+      options,
+    );
+    expect(signals[0]?.aborted).toBe(true);
+
+    firstPending.resolve(
+      result(JSON.stringify([{ value: "stale ", display: "stale" }])),
+    );
+    secondPending.resolve(
+      result(JSON.stringify([{ value: "fresh ", display: "fresh" }])),
+    );
+    const [first, second] = await Promise.all([firstPromise, secondPromise]);
+
+    expect(first).toBeNull();
+    expect(second?.items.map((item) => item.value)).toEqual(["fresh "]);
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores a caller-aborted explicit Tab request", async () => {
+    const pending = deferred<ReturnType<typeof result>>();
+    const exec = vi.fn(() => pending.promise);
+    const provider = providerWithExec(exec, {
+      cwd: "/project",
+      now: () => 0,
+    });
+    const controller = new AbortController();
+
+    const promise = provider.getSuggestions(["!git che"], 0, 8, {
+      signal: controller.signal,
+      force: true,
+    });
+    controller.abort();
+
+    expect(await promise).toBeNull();
+    pending.resolve(
+      result(JSON.stringify([{ value: "checkout ", display: "checkout" }])),
+    );
+  });
+
+  it("invalidates argument cache when relevant environment inputs change", async () => {
+    const env: NodeJS.ProcessEnv = { PATH: "/bin" };
+    const exec = vi.fn(async () =>
+      result(JSON.stringify([{ value: "checkout ", display: "checkout" }])),
+    );
+    const provider = providerWithExec(exec, {
+      cwd: "/project",
+      env,
+      now: () => 0,
+    });
+    const options = { signal: new AbortController().signal, force: true };
+
+    await provider.getSuggestions(["!git che"], 0, 8, options);
+    env["CARAPACE_MATCH"] = "1";
+    await provider.getSuggestions(["!git che"], 0, 8, options);
+
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses command cache for automatic completion without blocking", async () => {
+    const pending = deferred<ReturnType<typeof result>>();
+    const exec = vi.fn(() => pending.promise);
+    const catalog = new CarapaceCommandCatalog(exec as never);
+    const provider = new BangCommandCompletionProvider(
+      createBaseProvider(),
+      catalog,
+    );
+
+    catalog.prefetch();
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(
+      await provider.getSuggestions(["!"], 0, 1, suggestionsOptions()),
+    ).toBeNull();
+
+    pending.resolve(result(JSON.stringify([{ value: "git", display: "git" }])));
+    await catalog.refresh();
+
+    const cached = await provider.getSuggestions(
+      ["!"],
+      0,
+      1,
+      suggestionsOptions(),
+    );
+    expect(cached?.items.map((item) => item.value)).toEqual(["git"]);
+    expect(exec).toHaveBeenCalledTimes(1);
+  });
+
+  it("awaits command cache for explicit Tab", async () => {
+    const pending = deferred<ReturnType<typeof result>>();
+    const exec = vi.fn(() => pending.promise);
+    const catalog = new CarapaceCommandCatalog(exec as never);
+    const provider = new BangCommandCompletionProvider(
+      createBaseProvider(),
+      catalog,
+    );
+
+    const promise = provider.getSuggestions(["!"], 0, 1, {
+      signal: new AbortController().signal,
+      force: true,
+    });
+    expect(exec).toHaveBeenCalledTimes(1);
+    pending.resolve(result(JSON.stringify([{ value: "git", display: "git" }])));
+
+    expect((await promise)?.items.map((item) => item.value)).toEqual(["git"]);
+  });
+
+  it("refreshes stale command cache in the background and on explicit Tab", async () => {
+    let now = 0;
+    let call = 0;
+    const exec = vi.fn(async () => {
+      call += 1;
+      const value = call === 1 ? "git" : "gh";
+      return result(JSON.stringify([{ value, display: value }]));
+    });
+    const catalog = new CarapaceCommandCatalog(exec as never, {
+      now: () => now,
+    });
+
+    await catalog.load();
+    expect(catalog.getCached()?.map((item) => item.value)).toEqual(["git"]);
+    now += CARAPACE_COMMAND_CATALOG_TTL_MS - 1;
+    expect(catalog.getCached()?.map((item) => item.value)).toEqual(["git"]);
+    expect(exec).toHaveBeenCalledTimes(1);
+
+    now += 2;
+    expect(catalog.getCached()?.map((item) => item.value)).toEqual(["git"]);
+    expect(exec).toHaveBeenCalledTimes(2);
+    expect((await catalog.refresh())?.map((item) => item.value)).toEqual([
+      "gh",
+    ]);
+  });
+
+  it("caches empty command results only briefly", async () => {
+    let now = 0;
+    const exec = vi.fn(async () => result("[]"));
+    const catalog = new CarapaceCommandCatalog(exec as never, {
+      now: () => now,
+    });
+
+    await catalog.load();
+    now += CARAPACE_EMPTY_CACHE_TTL_MS - 1;
+    expect(catalog.getCached()).toEqual([]);
+    expect(exec).toHaveBeenCalledTimes(1);
+
+    now += 2;
+    expect(catalog.getCached()).toEqual([]);
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it("prefetches the argument position after accepting a command", async () => {
+    const exec = vi.fn(async (_command: string, args: string[]) =>
+      args[0] === "_carapace"
+        ? result(JSON.stringify([{ value: "git", display: "git" }]))
+        : result(JSON.stringify([{ value: "checkout ", display: "checkout" }])),
+    );
+    const catalog = new CarapaceCommandCatalog(exec as never);
+    await catalog.load();
+    const provider = new BangCommandCompletionProvider(
+      createBaseProvider(),
+      catalog,
+      exec as never,
+      { cwd: "/project", env: { PATH: "/bin" } },
+    );
+
+    const applied = provider.applyCompletion(
+      ["!gi"],
+      0,
+      3,
+      { value: "git", label: "git" },
+      "gi",
+    );
+
+    expect(applied.lines).toEqual(["!git "]);
+    expect(exec).toHaveBeenLastCalledWith(
+      "carapace",
+      ["git", "nushell", "git", ""],
+      expect.objectContaining({
+        cwd: "/project",
+        env: expect.objectContaining({
+          PATH: "/bin",
+          CARAPACE_UNFILTERED: "1",
+        }),
+      }),
+    );
+
+    const suggestions = await provider.getSuggestions(["!git "], 0, 5, {
+      signal: new AbortController().signal,
+      force: true,
+    });
+    expect(suggestions?.items.map((item) => item.value)).toEqual(["checkout "]);
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it("prefetches argument candidates when whitespace completes the command word", async () => {
+    const exec = vi.fn(async (_command: string, args: string[]) =>
+      args[0] === "_carapace"
+        ? result(JSON.stringify([{ value: "git", display: "git" }]))
+        : result(JSON.stringify([{ value: "checkout ", display: "checkout" }])),
+    );
+    const catalog = new CarapaceCommandCatalog(exec as never);
+    await catalog.load();
+    const provider = new BangCommandCompletionProvider(
+      createBaseProvider(),
+      catalog,
+      exec as never,
+      { cwd: "/project", env: { PATH: "/bin" } },
+    );
+
+    const automatic = await provider.getSuggestions(
+      ["!git "],
+      0,
+      5,
+      suggestionsOptions(),
+    );
+    expect(automatic).toBeNull();
+    expect(exec).toHaveBeenLastCalledWith(
+      "carapace",
+      ["git", "nushell", "git", ""],
+      expect.objectContaining({
+        env: expect.objectContaining({ CARAPACE_UNFILTERED: "1" }),
+      }),
+    );
+
+    const forced = await provider.getSuggestions(["!git "], 0, 5, {
+      signal: new AbortController().signal,
+      force: true,
+    });
+    expect(forced?.items.map((item) => item.value)).toEqual(["checkout "]);
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not speculatively prefetch while a command name is still partial", async () => {
+    const exec = vi.fn(async (_command: string, args: string[]) =>
+      args[0] === "_carapace"
+        ? result(JSON.stringify([{ value: "git", display: "git" }]))
+        : result(JSON.stringify([{ value: "checkout ", display: "checkout" }])),
+    );
+    const catalog = new CarapaceCommandCatalog(exec as never);
+    await catalog.load();
+    const provider = new BangCommandCompletionProvider(
+      createBaseProvider(),
+      catalog,
+      exec as never,
+      { cwd: "/project" },
+    );
+
+    const suggestions = await provider.getSuggestions(
+      ["!git"],
+      0,
+      4,
+      suggestionsOptions(),
+    );
+
+    expect(suggestions?.items.map((item) => item.value)).toEqual(["git"]);
+    expect(exec).toHaveBeenCalledTimes(1);
   });
 });
 
