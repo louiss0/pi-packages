@@ -311,6 +311,402 @@ describe("CarapaceCommandCatalog", () => {
   });
 });
 
+describe("BangCommandCompletionProvider full command-line completion", () => {
+  function argumentExec(stdout: string) {
+    return vi.fn(async (_command: string, _args: string[]) => ({
+      stdout,
+      stderr: "",
+      code: 0,
+      killed: false,
+      truncated: false,
+    }));
+  }
+
+  function providerWith(
+    exec: ReturnType<typeof argumentExec>,
+    baseProvider: AutocompleteProvider = createBaseProvider(),
+  ) {
+    return new BangCommandCompletionProvider(
+      baseProvider,
+      new CarapaceCommandCatalog(exec),
+      exec,
+    );
+  }
+
+  it("completes explicit Tab arguments through Carapace with unquoted tokens", async () => {
+    const exec = argumentExec(
+      JSON.stringify([
+        {
+          value: "checkout ",
+          display: "checkout",
+          description: "Switch branches",
+        },
+      ]),
+    );
+    const provider = providerWith(exec);
+
+    const suggestions = await provider.getSuggestions(["!git che"], 0, 8, {
+      signal: new AbortController().signal,
+      force: true,
+    });
+
+    expect(exec).toHaveBeenCalledWith("carapace", [
+      "git",
+      "nushell",
+      "git",
+      "che",
+    ]);
+    expect(suggestions).toEqual({
+      items: [
+        {
+          value: "checkout ",
+          label: "checkout",
+          description: "Switch branches",
+        },
+      ],
+      prefix: "che",
+    });
+  });
+
+  it("does not invoke Carapace automatically after the command word", async () => {
+    const exec = argumentExec(
+      JSON.stringify([{ value: "checkout ", display: "checkout" }]),
+    );
+    const provider = providerWith(exec);
+
+    const suggestions = await provider.getSuggestions(["!git che"], 0, 8, {
+      signal: new AbortController().signal,
+    });
+
+    expect(suggestions).toBeNull();
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("completes subcommands, flags, values, and positionals in later segments", async () => {
+    const exec = argumentExec("[]");
+    const provider = providerWith(exec);
+    const options = { signal: new AbortController().signal, force: true };
+
+    await provider.getSuggestions(["!echo hi | git com"], 0, 18, options);
+    expect(exec).toHaveBeenLastCalledWith("carapace", [
+      "git",
+      "nushell",
+      "git",
+      "com",
+    ]);
+
+    await provider.getSuggestions(["!git commit --cleanup="], 0, 22, options);
+    expect(exec).toHaveBeenLastCalledWith("carapace", [
+      "git",
+      "nushell",
+      "git",
+      "commit",
+      "--cleanup=",
+    ]);
+
+    await provider.getSuggestions(["!git checkout "], 0, 14, options);
+    expect(exec).toHaveBeenLastCalledWith("carapace", [
+      "git",
+      "nushell",
+      "git",
+      "checkout",
+      "",
+    ]);
+  });
+
+  it("strips .exe from the completer and command word", async () => {
+    const exec = argumentExec("[]");
+    const provider = providerWith(exec);
+
+    await provider.getSuggestions(["!git.exe che"], 0, 12, {
+      signal: new AbortController().signal,
+      force: true,
+    });
+
+    expect(exec).toHaveBeenCalledWith("carapace", [
+      "git",
+      "nushell",
+      "git",
+      "che",
+    ]);
+  });
+
+  it("completes quoted words with the unquoted token", async () => {
+    const exec = argumentExec(
+      JSON.stringify([
+        { value: '"file with spaces.txt" ', display: "file with spaces.txt" },
+      ]),
+    );
+    const provider = providerWith(exec);
+
+    const suggestions = await provider.getSuggestions(['!cat "file w'], 0, 12, {
+      signal: new AbortController().signal,
+      force: true,
+    });
+
+    expect(exec).toHaveBeenCalledWith("carapace", [
+      "cat",
+      "nushell",
+      "cat",
+      "file w",
+    ]);
+    expect(suggestions?.prefix).toBe("file w");
+  });
+
+  it("completes inside command substitutions", async () => {
+    const exec = argumentExec(
+      JSON.stringify([{ value: "checkout ", display: "checkout" }]),
+    );
+    const provider = providerWith(exec);
+
+    const suggestions = await provider.getSuggestions(
+      ["!echo $(git che"],
+      0,
+      15,
+      { signal: new AbortController().signal, force: true },
+    );
+
+    expect(exec).toHaveBeenCalledWith("carapace", [
+      "git",
+      "nushell",
+      "git",
+      "che",
+    ]);
+    expect(suggestions?.items[0]?.value).toBe("checkout ");
+  });
+
+  it("inserts Carapace values verbatim and preserves suffix text", () => {
+    const provider = providerWith(argumentExec("[]"));
+    const item: AutocompleteItem = {
+      value: "checkout ",
+      label: "checkout",
+    };
+
+    const result = provider.applyCompletion(["!git cheXYZ"], 0, 8, item, "che");
+
+    expect(result.lines).toEqual(["!git checkout XYZ"]);
+    expect(result.cursorCol).toBe(14);
+  });
+
+  it("preserves quoted file values and directory continuations", () => {
+    const provider = providerWith(argumentExec("[]"));
+    const quotedValue = '"file with spaces.txt" ';
+    const quotedResult = provider.applyCompletion(
+      ['!cat "file w"'],
+      0,
+      13,
+      { value: quotedValue, label: "file with spaces.txt" },
+      "file w",
+    );
+    expect(quotedResult.lines).toEqual([`!cat ${quotedValue}`]);
+    expect(quotedResult.cursorCol).toBe(5 + quotedValue.length);
+
+    const directoryResult = provider.applyCompletion(
+      ["!cat sub"],
+      0,
+      8,
+      { value: "subdir/", label: "subdir/" },
+      "sub",
+    );
+    expect(directoryResult.lines).toEqual(["!cat subdir/"]);
+    expect(directoryResult.cursorCol).toBe(12);
+  });
+
+  it("falls back to paths on empty explicit-Tab argument results", async () => {
+    const pathItem: AutocompleteItem = {
+      value: "file.txt ",
+      label: "file.txt",
+    };
+    const baseProvider: AutocompleteProvider = {
+      getSuggestions: vi.fn(async () => ({
+        items: [pathItem],
+        prefix: "./fi",
+      })),
+      applyCompletion: vi.fn((lines, cursorLine, cursorCol) => ({
+        lines: ["base-applied"],
+        cursorLine,
+        cursorCol,
+      })),
+      shouldTriggerFileCompletion: vi.fn(() => true),
+    };
+    const exec = argumentExec("[]");
+    const provider = providerWith(exec, baseProvider);
+    const options = { signal: new AbortController().signal, force: true };
+
+    const suggestions = await provider.getSuggestions(
+      ["!cat ./fi"],
+      0,
+      9,
+      options,
+    );
+
+    expect(exec).toHaveBeenCalledWith("carapace", [
+      "cat",
+      "nushell",
+      "cat",
+      "./fi",
+    ]);
+    expect(baseProvider.getSuggestions).toHaveBeenCalledWith(
+      ["!cat ./fi"],
+      0,
+      9,
+      options,
+    );
+    expect(suggestions).toEqual({ items: [pathItem], prefix: "./fi" });
+
+    const applied = provider.applyCompletion(
+      ["!cat ./fi"],
+      0,
+      9,
+      pathItem,
+      "./fi",
+    );
+    expect(baseProvider.applyCompletion).toHaveBeenCalledWith(
+      ["!cat ./fi"],
+      0,
+      9,
+      pathItem,
+      "./fi",
+    );
+    expect(applied.lines).toEqual(["base-applied"]);
+  });
+
+  it("does not fall back to paths without explicit Tab", async () => {
+    const baseProvider = createBaseProvider();
+    const exec = argumentExec("[]");
+    const provider = providerWith(exec, baseProvider);
+
+    const suggestions = await provider.getSuggestions(["!cat ./fi"], 0, 9, {
+      signal: new AbortController().signal,
+    });
+
+    expect(suggestions).toBeNull();
+    expect(baseProvider.getSuggestions).not.toHaveBeenCalled();
+  });
+
+  it("falls back to paths for redirection targets only on explicit Tab", async () => {
+    const pathItem: AutocompleteItem = {
+      value: "./out.txt ",
+      label: "out.txt",
+    };
+    const baseProvider: AutocompleteProvider = {
+      getSuggestions: vi.fn(async () => ({
+        items: [pathItem],
+        prefix: "./out",
+      })),
+      applyCompletion: vi.fn((lines, cursorLine, cursorCol) => ({
+        lines,
+        cursorLine,
+        cursorCol,
+      })),
+      shouldTriggerFileCompletion: vi.fn(() => true),
+    };
+    const exec = argumentExec("[]");
+    const provider = providerWith(exec, baseProvider);
+    const line = "!echo hi > ./out";
+
+    const automatic = await provider.getSuggestions([line], 0, line.length, {
+      signal: new AbortController().signal,
+    });
+    expect(automatic).toBeNull();
+    expect(baseProvider.getSuggestions).not.toHaveBeenCalled();
+
+    const forced = await provider.getSuggestions([line], 0, line.length, {
+      signal: new AbortController().signal,
+      force: true,
+    });
+    expect(forced).toEqual({ items: [pathItem], prefix: "./out" });
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("returns null without path fallback for comments and malformed input", async () => {
+    const baseProvider = createBaseProvider();
+    const exec = argumentExec("[]");
+    const provider = providerWith(exec, baseProvider);
+    const options = { signal: new AbortController().signal, force: true };
+
+    const comment = await provider.getSuggestions(
+      ["!echo hi # comment"],
+      0,
+      18,
+      options,
+    );
+    const malformed = await provider.getSuggestions(["!echo )"], 0, 7, options);
+
+    expect(comment).toBeNull();
+    expect(malformed).toBeNull();
+    expect(baseProvider.getSuggestions).not.toHaveBeenCalled();
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("returns null when explicit-Tab path fallback finds nothing", async () => {
+    const baseProvider: AutocompleteProvider = {
+      getSuggestions: vi.fn(async () => null),
+      applyCompletion: vi.fn((lines, cursorLine, cursorCol) => ({
+        lines,
+        cursorLine,
+        cursorCol,
+      })),
+      shouldTriggerFileCompletion: vi.fn(() => true),
+    };
+    const exec = argumentExec("[]");
+    const provider = providerWith(exec, baseProvider);
+
+    const suggestions = await provider.getSuggestions(["!cat ./fi"], 0, 9, {
+      signal: new AbortController().signal,
+      force: true,
+    });
+
+    expect(suggestions).toBeNull();
+  });
+
+  it("handles missing argument executor and Carapace failures", async () => {
+    const providerWithoutExec = new BangCommandCompletionProvider(
+      createBaseProvider(),
+      new CarapaceCommandCatalog(argumentExec("[]")),
+    );
+    expect(
+      await providerWithoutExec.getSuggestions(["!git che"], 0, 8, {
+        signal: new AbortController().signal,
+        force: true,
+      }),
+    ).toBeNull();
+
+    const failingExec = vi.fn(async () => {
+      throw new Error("carapace failed");
+    });
+    const provider = new BangCommandCompletionProvider(
+      createBaseProvider(),
+      new CarapaceCommandCatalog(failingExec),
+      failingExec,
+    );
+    expect(
+      await provider.getSuggestions(["!git che"], 0, 8, {
+        signal: new AbortController().signal,
+        force: true,
+      }),
+    ).toBeNull();
+  });
+
+  it("completes commands after a shell operator from the catalog", async () => {
+    const exec = argumentExec(
+      JSON.stringify([{ value: "git", display: "git" }]),
+    );
+    const provider = providerWith(exec);
+
+    const suggestions = await provider.getSuggestions(
+      ["!echo hi | gi"],
+      0,
+      13,
+      { signal: new AbortController().signal },
+    );
+
+    expect(exec).toHaveBeenCalledWith("carapace", ["_carapace", "nushell", ""]);
+    expect(suggestions?.prefix).toBe("gi");
+    expect(suggestions?.items.map((item) => item.value)).toEqual(["git"]);
+  });
+});
+
 function executeProcess(command: string, args: string[]) {
   return new Promise<{
     stdout: string;

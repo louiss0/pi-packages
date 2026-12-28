@@ -55,7 +55,12 @@ export default function piCompletionCarapace(pi: ExtensionAPI) {
     commandCatalog.prefetch();
 
     ctx.ui.addAutocompleteProvider(
-      (current) => new BangCommandCompletionProvider(current, commandCatalog),
+      (current) =>
+        new BangCommandCompletionProvider(
+          current,
+          commandCatalog,
+          (command, args) => pi.exec(command, args),
+        ),
     );
   });
 }

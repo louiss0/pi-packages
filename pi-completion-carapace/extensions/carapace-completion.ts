@@ -3,6 +3,8 @@ import type {
   AutocompleteProvider,
 } from "@earendil-works/pi-tui";
 
+import { extractBashCompletionContext } from "./bash-lexer";
+
 export type ExecCommand = (
   command: string,
   args: string[],
@@ -83,12 +85,41 @@ export class CarapaceCommandCatalog {
   }
 }
 
+function isShellPromptContext(
+  lines: string[],
+  cursorLine: number,
+  cursorCol: number,
+): boolean {
+  if (
+    !Number.isInteger(cursorLine) ||
+    !Number.isInteger(cursorCol) ||
+    cursorLine !== 0 ||
+    lines.length !== 1 ||
+    cursorCol < 0
+  ) {
+    return false;
+  }
+
+  const line = lines[0] ?? "";
+  if (cursorCol > line.length) {
+    return false;
+  }
+
+  const beforeCursor = line.slice(0, cursorCol);
+  const firstNonWhitespace = beforeCursor.search(/\S/);
+  return (
+    firstNonWhitespace >= 0 && beforeCursor.charAt(firstNonWhitespace) === "!"
+  );
+}
+
 export class BangCommandCompletionProvider implements AutocompleteProvider {
   readonly triggerCharacters = ["!"];
+  readonly #pathFallbackItems = new WeakSet<AutocompleteItem>();
 
   constructor(
     private readonly baseProvider: AutocompleteProvider,
     private readonly commandCatalog: CarapaceCommandCatalog,
+    private readonly exec?: ExecCommand,
   ) {}
 
   async getSuggestions(
@@ -97,8 +128,7 @@ export class BangCommandCompletionProvider implements AutocompleteProvider {
     cursorCol: number,
     options: { signal: AbortSignal; force?: boolean },
   ): Promise<{ items: AutocompleteItem[]; prefix: string } | null> {
-    const context = this.#getFirstWordContext(lines, cursorLine, cursorCol);
-    if (context.kind === "outside-shell-context") {
+    if (!isShellPromptContext(lines, cursorLine, cursorCol)) {
       return await this.baseProvider.getSuggestions(
         lines,
         cursorLine,
@@ -106,19 +136,40 @@ export class BangCommandCompletionProvider implements AutocompleteProvider {
         options,
       );
     }
-    if (context.kind === "after-first-word") {
+
+    const context = extractBashCompletionContext(lines, cursorLine, cursorCol);
+    if (!context || context.isComment) {
       return null;
     }
 
-    const commands = await this.commandCatalog.load();
-    const items = commands.filter((item) =>
-      item.value.startsWith(context.prefix),
-    );
-    if (items.length === 0) {
+    if (context.isRedirectionTarget) {
+      return options.force
+        ? await this.#pathFallback(lines, cursorLine, cursorCol, options)
+        : null;
+    }
+
+    if (context.tokens.length === 1) {
+      const commands = await this.commandCatalog.load();
+      const items = commands.filter((item) =>
+        item.value.startsWith(context.currentWord),
+      );
+      if (items.length > 0) {
+        return { items, prefix: context.currentWord };
+      }
+      return options.force
+        ? await this.#pathFallback(lines, cursorLine, cursorCol, options)
+        : null;
+    }
+
+    if (!options.force) {
       return null;
     }
 
-    return { items, prefix: context.prefix };
+    const items = await this.#completeArguments(context.tokens);
+    if (items.length > 0) {
+      return { items, prefix: context.currentWord };
+    }
+    return this.#pathFallback(lines, cursorLine, cursorCol, options);
   }
 
   applyCompletion(
@@ -128,8 +179,28 @@ export class BangCommandCompletionProvider implements AutocompleteProvider {
     item: AutocompleteItem,
     prefix: string,
   ): { lines: string[]; cursorLine: number; cursorCol: number } {
-    const context = this.#getFirstWordContext(lines, cursorLine, cursorCol);
-    if (context.kind !== "first-word") {
+    if (this.#pathFallbackItems.has(item)) {
+      return this.baseProvider.applyCompletion(
+        lines,
+        cursorLine,
+        cursorCol,
+        item,
+        prefix,
+      );
+    }
+
+    if (!isShellPromptContext(lines, cursorLine, cursorCol)) {
+      return this.baseProvider.applyCompletion(
+        lines,
+        cursorLine,
+        cursorCol,
+        item,
+        prefix,
+      );
+    }
+
+    const context = extractBashCompletionContext(lines, cursorLine, cursorCol);
+    if (!context) {
       return this.baseProvider.applyCompletion(
         lines,
         cursorLine,
@@ -140,19 +211,31 @@ export class BangCommandCompletionProvider implements AutocompleteProvider {
     }
 
     const currentLine = lines[cursorLine] || "";
-    const beforePrefix = currentLine.slice(0, cursorCol - prefix.length);
+    const beforeWord = currentLine.slice(0, context.replacementStart);
     const afterCursor = currentLine.slice(cursorCol);
-    const hasStructuralWhitespaceAfterCursor = /^\s/.test(afterCursor);
-    const insertion = hasStructuralWhitespaceAfterCursor
-      ? item.value
-      : `${item.value} `;
+    const commandPosition =
+      context.tokens.length === 1 && !context.isRedirectionTarget;
+
+    let insertion: string;
+    let cursorOffset: number;
+    if (commandPosition) {
+      const hasStructuralWhitespaceAfterCursor = /^\s/.test(afterCursor);
+      insertion = hasStructuralWhitespaceAfterCursor
+        ? item.value
+        : `${item.value} `;
+      cursorOffset = item.value.length + 1;
+    } else {
+      insertion = item.value;
+      cursorOffset = item.value.length;
+    }
+
     const nextLines = [...lines];
-    nextLines[cursorLine] = `${beforePrefix}${insertion}${afterCursor}`;
+    nextLines[cursorLine] = `${beforeWord}${insertion}${afterCursor}`;
 
     return {
       lines: nextLines,
       cursorLine,
-      cursorCol: beforePrefix.length + item.value.length + 1,
+      cursorCol: beforeWord.length + cursorOffset,
     };
   }
 
@@ -170,30 +253,52 @@ export class BangCommandCompletionProvider implements AutocompleteProvider {
     );
   }
 
-  #getFirstWordContext(
+  async #completeArguments(tokens: string[]): Promise<AutocompleteItem[]> {
+    if (!this.exec) {
+      return [];
+    }
+
+    const rawCommand = tokens[0] ?? "";
+    if (rawCommand.length === 0) {
+      return [];
+    }
+    const command = rawCommand.replace(/\.exe$/i, "");
+    const words = [command, ...tokens.slice(1)];
+
+    try {
+      const result = await this.exec("carapace", [
+        command,
+        "nushell",
+        ...words,
+      ]);
+      return parseCarapaceCandidates(result.stdout);
+    } catch {
+      return [];
+    }
+  }
+
+  async #pathFallback(
     lines: string[],
     cursorLine: number,
     cursorCol: number,
-  ):
-    | { kind: "outside-shell-context" }
-    | { kind: "after-first-word" }
-    | { kind: "first-word"; prefix: string } {
-    if (cursorLine !== 0) {
-      return { kind: "outside-shell-context" };
+    options: { signal: AbortSignal; force?: boolean },
+  ): Promise<{ items: AutocompleteItem[]; prefix: string } | null> {
+    try {
+      const suggestions = await this.baseProvider.getSuggestions(
+        lines,
+        cursorLine,
+        cursorCol,
+        options,
+      );
+      if (!suggestions || suggestions.items.length === 0) {
+        return null;
+      }
+      for (const item of suggestions.items) {
+        this.#pathFallbackItems.add(item);
+      }
+      return suggestions;
+    } catch {
+      return null;
     }
-
-    const beforeCursor = (lines[cursorLine] || "").slice(0, cursorCol);
-    const firstNonWhitespace = beforeCursor.search(/\S/);
-    if (firstNonWhitespace < 0 || beforeCursor[firstNonWhitespace] !== "!") {
-      return { kind: "outside-shell-context" };
-    }
-
-    const bangCount = beforeCursor[firstNonWhitespace + 1] === "!" ? 2 : 1;
-    const commandText = beforeCursor.slice(firstNonWhitespace + bangCount);
-    if (/\s/.test(commandText)) {
-      return { kind: "after-first-word" };
-    }
-
-    return { kind: "first-word", prefix: commandText };
   }
 }
