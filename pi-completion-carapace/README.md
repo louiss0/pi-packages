@@ -7,6 +7,10 @@
 [![license](https://img.shields.io/github/license/louiss0/pi-packages)](https://github.com/louiss0/pi-packages/blob/main/LICENSE)
 [![CI](https://github.com/louiss0/pi-packages/actions/workflows/ci.yml/badge.svg)](https://github.com/louiss0/pi-packages/actions/workflows/ci.yml)
 
+![Pi Carapace Completion](https://raw.githubusercontent.com/louiss0/pi-packages/main/pi-completion-carapace/assets/Pi-Carapace-Completion-Big.png)
+
+![Pi Preview](https://raw.githubusercontent.com/louiss0/pi-packages/main/pi-completion-carapace/assets/Pi-Carapace-Completion-Promo.png)
+
 ## Installation
 
 Install the package through Pi's package manager:

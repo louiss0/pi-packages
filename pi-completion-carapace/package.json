@@ -29,7 +29,7 @@
       "extensions/carapace-completion.ts",
       "extensions/shell-history.ts"
     ],
-    "image": ""
+    "image": "https://raw.githubusercontent.com/louiss0/pi-packages/main/pi-completion-carapace/assets/Pi-Carapace-Completion-Promo.png"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "catalog:",
