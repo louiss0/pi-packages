@@ -1,4 +1,8 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_LINES,
+  type ExtensionAPI,
+} from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 
 import { BangCommandCompletionProvider } from "./carapace-completion";
@@ -63,6 +67,20 @@ describe("pi-completion-carapace extension", () => {
             "Shell used for history matching and direct execution; auto strictly uses the detected launching shell",
           defaultValue: "auto",
           values: ["auto", "bash", "nushell", "powershell", "zsh", "fish"],
+        },
+        {
+          id: "maxOutputLines",
+          label: "Maximum Output Lines",
+          description:
+            "Maximum output lines before the full output is written to a temporary file",
+          defaultValue: String(DEFAULT_MAX_LINES),
+        },
+        {
+          id: "maxOutputBytes",
+          label: "Maximum Output Bytes",
+          description:
+            "Maximum output bytes before the full output is written to a temporary file",
+          defaultValue: String(DEFAULT_MAX_BYTES),
         },
       ],
     });
