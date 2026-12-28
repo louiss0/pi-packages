@@ -49,13 +49,16 @@ for (const [target, file] of [
       dirname(nxPackagePath),
       require(nxPackagePath).bin.nx,
     );
+    const env = { ...process.env, NX_DAEMON: "false" };
+    delete env.NX_BASE;
+    delete env.NX_HEAD;
     const result = spawnSync(
       process.execPath,
       [nxCli, "affected", "-t", target, `--files=${file}`, "--explain=stdout"],
       {
         cwd: resolve(__dirname, "../../../.."),
         encoding: "utf8",
-        env: { ...process.env, NX_DAEMON: "false" },
+        env,
         timeout: 120000,
       },
     );
