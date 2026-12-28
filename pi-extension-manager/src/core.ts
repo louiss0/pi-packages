@@ -119,8 +119,8 @@ export function parsePackageSource(input: string): ParsedPackageSource {
     const raw = source.startsWith("git:") ? source.slice(4).trim() : source;
     const split = splitGitRef(raw);
     const scp = split.repo.match(/^git@([^:]+):(.+)$/);
-    let host = "";
-    let repoPath = "";
+    let host: string;
+    let repoPath: string;
     let repo = split.repo;
     const hosted = split.repo.match(/^(github|gitlab|bitbucket):([^/]+\/.+)$/);
     if (hosted?.[1] && hosted[2]) {
@@ -319,14 +319,13 @@ export class NpmDiscoveryProvider {
     const authorValue = manifest?.["author"] ?? document["author"];
     const publisher = personText(manifest?.["_npmUser"]);
     let downloadsLastMonth: number | undefined;
-    try {
-      const downloads = await fetchJson<{ downloads?: unknown }>(
-        `https://api.npmjs.org/downloads/point/last-month/${encoded}`,
-        this.fetcher,
-      );
-      if (typeof downloads.downloads === "number")
-        downloadsLastMonth = downloads.downloads;
-    } catch {}
+    const downloads = await fetchJson<{ downloads?: unknown }>(
+      `https://api.npmjs.org/downloads/point/last-month/${encoded}`,
+      this.fetcher,
+    ).catch(() => undefined);
+    if (downloads && typeof downloads.downloads === "number") {
+      downloadsLastMonth = downloads.downloads;
+    }
     return {
       name,
       ...(typeof document["description"] === "string"

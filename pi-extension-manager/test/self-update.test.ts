@@ -16,7 +16,7 @@ import {
 } from "../src/self-update";
 import { readHistory } from "../src/state";
 
-let dirs: string[] = [];
+const dirs: string[] = [];
 
 async function tempDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "extmgr-self-update-"));
@@ -230,8 +230,8 @@ describe("isPiUpdateInFlight", () => {
 
 describe("startPiSelfUpdate", () => {
   const fakeSpawn = (() => ({
-    on: () => {},
-    unref: () => {},
+    on: () => undefined,
+    unref: () => undefined,
   })) as never;
 
   it("records the fired version and history", async () => {

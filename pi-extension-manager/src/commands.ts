@@ -1501,7 +1501,7 @@ export async function runStartupChecks(
 ): Promise<void> {
   await piSelfUpdateStartup(ctx, services);
   const old = detectOldPlugin(services.agentDir);
-  let configuredOldPackage = false;
+  let configuredOldPackage: boolean;
   try {
     configuredOldPackage = services.lifecycle.list().some((pkg) => {
       const source = pkg.source.replace(/^npm:/, "");
@@ -1510,7 +1510,9 @@ export async function runStartupChecks(
         source.startsWith("pi-extension-manager@")
       );
     });
-  } catch {}
+  } catch {
+    configuredOldPackage = false;
+  }
   if (old.packageInstalled || configuredOldPackage) {
     ctx.ui.notify(
       `Third-party pi-extension-manager is installed or configured${old.packageInstalled ? ` at ${old.packagePath}` : ""}. /extmgr is this workspace's successor. Guided migration import is deferred; do not run both managers on the same state without reviewing overlap.`,

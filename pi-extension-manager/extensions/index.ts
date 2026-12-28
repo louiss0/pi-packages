@@ -33,6 +33,6 @@ export default function piExtensionManager(pi: ExtensionAPI): void {
 
   pi.on("session_start", (_event, ctx) => {
     const services = servicesFor(ctx.cwd);
-    void runStartupChecks(ctx, services).catch(() => {});
+    void runStartupChecks(ctx, services).catch(() => undefined);
   });
 }

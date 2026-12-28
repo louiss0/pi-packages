@@ -11,7 +11,7 @@ import {
   transformTypeFromFlags,
 } from "../src/transform";
 
-let dirs: string[] = [];
+const dirs: string[] = [];
 
 async function tempDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "extmgr-transform-"));

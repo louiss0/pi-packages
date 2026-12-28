@@ -186,7 +186,7 @@ function spawnWindowsDetachedPiUpdate(
     ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
     { stdio: "ignore", windowsHide: true },
   );
-  child.on("error", () => {});
+  child.on("error", () => undefined);
   child.unref();
   return true;
 }
@@ -207,7 +207,7 @@ export function spawnDetachedPiUpdate(
         stdio: ["ignore", fd, fd],
         windowsHide: true,
       });
-      child.on("error", () => {});
+      child.on("error", () => undefined);
       child.unref();
       return true;
     } finally {
