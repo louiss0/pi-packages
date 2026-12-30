@@ -119,7 +119,6 @@ export function storeKeyFile(path: string, key: AtuinKey): void {
       } catch {
         // best effort temp cleanup
       }
-      tmp = undefined;
       throw ioError(error);
     }
     closeSync(fd);
