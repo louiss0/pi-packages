@@ -48,6 +48,18 @@ catalogs:
     '@nx/web':
       specifier: 24.1.1
       version: 24.1.1
+    '@scure/bip39':
+      specifier: ^2.5.0
+      version: 2.5.0
+    '@stablelib/base64':
+      specifier: ^2.0.3
+      version: 2.0.3
+    '@stablelib/blake2b':
+      specifier: ^2.0.1
+      version: 2.0.1
+    '@stablelib/xchacha20':
+      specifier: ^2.0.1
+      version: 2.0.1
     '@vitest/coverage-v8':
       specifier: ^5.1.2
       version: 5.1.2
@@ -66,6 +78,9 @@ catalogs:
     nx:
       specifier: 24.1.1
       version: 24.1.1
+    paseto-ts:
+      specifier: ^2.0.8
+      version: 2.0.8
     smol-toml:
       specifier: ^1.9.0
       version: 1.9.0
@@ -298,6 +313,21 @@ importers:
       '@juanibiapina/pi-extension-settings':
         specifier: 'catalog:'
         version: 0.10.0(@earendil-works/pi-coding-agent@1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1(supports-color@7.2.0))(supports-color@7.2.0)(ws@8.23.1)(zod@4.4.3))(@earendil-works/pi-tui@1.8.0)
+      '@scure/bip39':
+        specifier: 'catalog:'
+        version: 2.5.0
+      '@stablelib/base64':
+        specifier: 'catalog:'
+        version: 2.0.3
+      '@stablelib/blake2b':
+        specifier: 'catalog:'
+        version: 2.0.1
+      '@stablelib/xchacha20':
+        specifier: 'catalog:'
+        version: 2.0.1
+      paseto-ts:
+        specifier: 'catalog:'
+        version: 2.0.8
       smol-toml:
         specifier: 'catalog:'
         version: 1.9.0
@@ -1822,6 +1852,10 @@ packages:
     resolution: {integrity: sha512-IYqDGiTXab6FniAgnSdZwgWbomxpy9FtYvLKs7wCUs2a8RkITG+DFGO1DM9cr+E3/RgADRpFjrKVaJ1z6sjtEg==}
     engines: {node: '>= 20.19.0'}
 
+  '@noble/hashes@2.5.0':
+    resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
+    engines: {node: '>= 20.19.0'}
+
   '@node-rs/xxhash-android-arm-eabi@1.7.8':
     resolution: {integrity: sha512-dOwbmnDzULc5uRgbIvcrxDa7vGdk51GQVREcY98DdxTBd0lomRg/gqAR9ny/S533cD5QTRSvrK+q8KEJMqoG4w==}
     engines: {node: '>= 12'}
@@ -2329,6 +2363,9 @@ packages:
   '@rolldown/pluginutils@1.1.1':
     resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
 
+  '@scure/bip39@2.5.0':
+    resolution: {integrity: sha512-xkr8ksnPEvrofXL/xO/hPejbGKQgWY7+trEyCOdV7ZcY+mZFbTHCgZEcEaRg73gU8UXXl1NxAlNRKwalsksLnA==}
+
   '@sec-ant/readable-stream@0.4.1':
     resolution: {integrity: sha512-831qok9r2t8AlxLko40y2ebgSDhenenCatLVeW/uBtnHPyhHOvG0C7TvfgecV+wHzIm5KUICgzmVpWS+IMEAeg==}
 
@@ -2369,6 +2406,39 @@ packages:
   '@smithy/types@4.21.0':
     resolution: {integrity: sha512-4zXqqxCPZFUQ5ByaqaCrMCiaKo2aJ7df05sVEy+hdWMtDzNXIkPoy8S0ZpgYZSrBAii/3YtLAAkfq92lNeEd0g==}
     engines: {node: '>=18.0.0'}
+
+  '@stablelib/base64@2.0.3':
+    resolution: {integrity: sha512-WP77vt3sjqYXFAKOLLsAJOwlWYYD+8/U8f+E3tx/fpWJaoZhBMNSnKodoyOpEMszHhLhBljuRKh3VvpyzTvTBw==}
+
+  '@stablelib/binary@2.0.1':
+    resolution: {integrity: sha512-U9iAO8lXgEDONsA0zPPSgcf3HUBNAqHiJmSHgZz62OvC3Hi2Bhc5kTnQ3S1/L+sthDTHtCMhcEiklmIly6uQ3w==}
+
+  '@stablelib/blake2b@2.0.1':
+    resolution: {integrity: sha512-kBN4i9FHpkTEVrHwKtb1ZjI6QwyoK8emY9TaLcHHFSZkw2FN9Td8Js9mU2U10q+EZ3Mp6z78QgdPDwJXbc3Dtw==}
+
+  '@stablelib/chacha@2.0.1':
+    resolution: {integrity: sha512-lS1FqtNqofxe2vLkRsLli2m3x/XanUyAYRphLhdHumKeIsLbjbCXdCq3Pf/eWiO7G3QlSG5ViqnoVjktzfLWMg==}
+
+  '@stablelib/ed25519@2.1.2':
+    resolution: {integrity: sha512-nOPJOENrRqvdxfZc+33c6ybcflRlHHj63825CjEiMQexLavJayj0o8Rde8FuS8whwKQEy8iZtPBPBvoPSN78qw==}
+
+  '@stablelib/hash@2.0.0':
+    resolution: {integrity: sha512-u3WPSqGido8lwJuMcrBgM5K54LrPGhkWAdtsyccf7dGsLixAZUds77zOAbu7bvKPwQlmoByH0txBi5rTmEKuHg==}
+
+  '@stablelib/int@2.0.1':
+    resolution: {integrity: sha512-Ht63fQp3wz/F8U4AlXEPb7hfJOIILs8Lq55jgtD7KueWtyjhVuzcsGLSTAWtZs3XJDZYdF1WcSKn+kBtbzupww==}
+
+  '@stablelib/random@2.0.1':
+    resolution: {integrity: sha512-W6GAtXEEs7r+dSbuBsvoFmlyL3gLxle41tQkjKu17dDWtDdjhVUbtRfRCQcCUeczwkgjQxMPopgwYEvxXtHXGw==}
+
+  '@stablelib/sha512@2.0.3':
+    resolution: {integrity: sha512-sG3nsxCXHQb/YU/7nOFZUsks8x+2OLOfcVQY4A5DgzZ/mrF5af6c77xSRmV9hnnMe6tHgy/o5NWIOVuE0A9Ryw==}
+
+  '@stablelib/wipe@2.0.1':
+    resolution: {integrity: sha512-1eU2K9EgOcV4qc9jcP6G72xxZxEm5PfeI5H55l08W95b4oRJaqhmlWRc4xZAm6IVSKhVNxMi66V67hCzzuMTAg==}
+
+  '@stablelib/xchacha20@2.0.1':
+    resolution: {integrity: sha512-k55pNv7gIM4mUPU00+nJYTxKiUVNwAtsgrridC0aIU5cVbw9u6qP99x8ENu5eiwOEhZUNg+p3tTOLooCeAOJQA==}
 
   '@swc-node/core@1.15.0':
     resolution: {integrity: sha512-WAerrrl087WgenB92XG4Th2t0NQFfMNLYSe0sW2cEMMqM/LQmP4rozsDJl0vuzTrbewjpKQryxFXI+aYig/dBg==}
@@ -4399,6 +4469,9 @@ packages:
 
   partial-json@0.1.7:
     resolution: {integrity: sha512-Njv/59hHaokb/hRUjce3Hdv12wd60MtM9Z5Olmn+nehe0QDAsRtRbJPvJ0Z91TusF0SuZRIvnM+S4l6EIP8leA==}
+
+  paseto-ts@2.0.8:
+    resolution: {integrity: sha512-cQw04v7Ng9jtpwIslrXLjFKiM8z/HtZIocDwPEQtn7Y4MUpV7FiTTO5Xa+x9owVo0/ppvOiw4msECUD9+vp0dg==}
 
   path-exists@3.0.0:
     resolution: {integrity: sha512-bpC7GYwiDYQ4wYLe+FA8lhRjhQCMcQGuSgGGqDkg/QerRWw9CmGRT0iSOVRSZJ29NMLZgIzqaljJ63oaL4NIJQ==}
@@ -6815,6 +6888,8 @@ snapshots:
 
   '@noble/hashes@2.2.0': {}
 
+  '@noble/hashes@2.5.0': {}
+
   '@node-rs/xxhash-android-arm-eabi@1.7.8':
     optional: true
 
@@ -7302,6 +7377,10 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.1': {}
 
+  '@scure/bip39@2.5.0':
+    dependencies:
+      '@noble/hashes': 2.5.0
+
   '@sec-ant/readable-stream@0.4.1': {}
 
   '@silvia-odwyer/photon-node@0.3.4': {}
@@ -7348,6 +7427,52 @@ snapshots:
   '@smithy/types@4.21.0':
     dependencies:
       tslib: 2.9.1
+
+  '@stablelib/base64@2.0.3': {}
+
+  '@stablelib/binary@2.0.1':
+    dependencies:
+      '@stablelib/int': 2.0.1
+
+  '@stablelib/blake2b@2.0.1':
+    dependencies:
+      '@stablelib/binary': 2.0.1
+      '@stablelib/hash': 2.0.0
+      '@stablelib/wipe': 2.0.1
+
+  '@stablelib/chacha@2.0.1':
+    dependencies:
+      '@stablelib/binary': 2.0.1
+      '@stablelib/wipe': 2.0.1
+
+  '@stablelib/ed25519@2.1.2':
+    dependencies:
+      '@stablelib/random': 2.0.1
+      '@stablelib/sha512': 2.0.3
+      '@stablelib/wipe': 2.0.1
+
+  '@stablelib/hash@2.0.0': {}
+
+  '@stablelib/int@2.0.1': {}
+
+  '@stablelib/random@2.0.1':
+    dependencies:
+      '@stablelib/binary': 2.0.1
+      '@stablelib/wipe': 2.0.1
+
+  '@stablelib/sha512@2.0.3':
+    dependencies:
+      '@stablelib/binary': 2.0.1
+      '@stablelib/hash': 2.0.0
+      '@stablelib/wipe': 2.0.1
+
+  '@stablelib/wipe@2.0.1': {}
+
+  '@stablelib/xchacha20@2.0.1':
+    dependencies:
+      '@stablelib/binary': 2.0.1
+      '@stablelib/chacha': 2.0.1
+      '@stablelib/wipe': 2.0.1
 
   '@swc-node/core@1.15.0(@swc/core@1.16.30(@swc/helpers@0.5.24))(@swc/types@0.1.28)':
     dependencies:
@@ -9838,6 +9963,12 @@ snapshots:
   parseurl@1.3.3: {}
 
   partial-json@0.1.7: {}
+
+  paseto-ts@2.0.8:
+    dependencies:
+      '@stablelib/blake2b': 2.0.1
+      '@stablelib/ed25519': 2.1.2
+      '@stablelib/xchacha20': 2.0.1
 
   path-exists@3.0.0: {}
 
