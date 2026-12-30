@@ -38,3 +38,11 @@ The fixed Atuin 18.30.x contract for direct database writes, encryption,
 record layout, sync behavior, and daemon IPC. Unknown or partially understood
 schemas and protocols fail closed for writes.
 _Avoid_: version range, best effort
+
+**Atuin state inspection**:
+The read-only, Pi-free detection under `shared/state/` that resolves Atuin
+paths and effective config, verifies each local store against the pinned
+schema, and reports auth/key/daemon/backend status as an `AtuinStateSnapshot`.
+Secrets are reduced to presence flags and never reach the snapshot; the
+`atuin-account` entrypoint renders it for `/atuin`.
+_Avoid_: health check, status command logic
