@@ -29,6 +29,9 @@
     },
     {
       "path": "./pi-completion-carapace"
+    },
+    {
+      "path": "./pi-completion-atuin"
     }
   ],
   "compilerOptions": {

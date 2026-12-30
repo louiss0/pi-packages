@@ -3,6 +3,7 @@ packages:
   - "pi-agent-resource"
   - "pi-form-components"
   - "tools/pi-generators"
+  - "pi-completion-atuin"
   - "pi-completion-carapace"
   - "pi-extension-manager"
   - "pi-tiered-subagents"
