@@ -10,7 +10,7 @@ import { PINNED_SCHEMA } from "../shared/state/schema";
 import type { SqliteReader } from "../shared/state/store";
 import type { AtuinStoreKind } from "../shared/state/types";
 
-const MIGRATIONS_DDL = `CREATE TABLE _sqlx_migrations (
+export const MIGRATIONS_DDL = `CREATE TABLE _sqlx_migrations (
   version BIGINT PRIMARY KEY,
   description TEXT NOT NULL,
   installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
