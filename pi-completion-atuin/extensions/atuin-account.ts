@@ -52,7 +52,9 @@ class AtuinStatusView implements Component {
     }
   }
 
-  invalidate(): void {}
+  invalidate(): void {
+    // Static view: nothing cached to invalidate.
+  }
 }
 
 function presentAtuinStatus(

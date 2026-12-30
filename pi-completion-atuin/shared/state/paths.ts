@@ -282,7 +282,7 @@ export function expandShellPath(
   const home = ctx.homeDir;
   let out = "";
   let i = 0;
-  let complete = true;
+  const complete = true;
 
   while (i < raw.length) {
     const ch = raw[i];
