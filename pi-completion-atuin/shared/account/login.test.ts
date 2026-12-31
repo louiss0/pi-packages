@@ -172,6 +172,9 @@ function makeWorld(opts: WorldOptions = {}) {
     loginBody: { session: "sess-token-1", auth: "cli" } as unknown,
     recordIndex: { hosts: {} } as unknown,
     recordPage: [] as unknown[],
+    recordNextCalls: 0,
+    /** Throw on record/next calls after this many succeed. */
+    failRecordNextAfter: undefined as number | undefined,
   };
   const fetchImpl: HttpFetch = async (url, init) => {
     fetchCalls.push({
@@ -184,6 +187,13 @@ function makeWorld(opts: WorldOptions = {}) {
     if (u.pathname.endsWith("/login")) {
       body = server.loginBody;
     } else if (u.pathname.endsWith("/api/v0/record/next")) {
+      server.recordNextCalls += 1;
+      if (
+        server.failRecordNextAfter !== undefined &&
+        server.recordNextCalls > server.failRecordNextAfter
+      ) {
+        throw new Error("record/next unavailable");
+      }
       body = server.recordPage;
     } else if (u.pathname.endsWith("/api/v0/record")) {
       body = server.recordIndex;
@@ -415,6 +425,30 @@ describe("runLegacyLogin", () => {
     // KEY_B was persisted.
     const stored = readFileSync(w.paths.keyPath, "utf8");
     expect(AtuinKey.decode(stored).equals(KEY_B)).toBe(true);
+  });
+
+  it("keeps the unverified retry candidate when re-verification is unreachable", async () => {
+    const KEY_C = AtuinKey.fromBytes(new Uint8Array(32).fill(44));
+    const w = makeWorld({});
+    w.server.recordIndex = { hosts: { [HOST]: { history: 1 } } };
+    w.server.recordPage = [encryptedRemoteRecord(KEY_B)];
+    // First verify reads the record (wrong-key for KEY_A); the retry's
+    // verify hits a transport failure → unreachable.
+    w.server.failRecordNextAfter = 1;
+
+    w.queues.select.push("legacy");
+    w.queues.text.push("ivy");
+    w.queues.secret.push("pw", KEY_A.encode(), KEY_C.encode());
+
+    const result = await runLegacyLogin(w.deps, {
+      addressArg: "https://sync.example.com",
+    });
+
+    expect(result.keyVerified).toBe("unreachable");
+    expect(metaSession(w.paths.metaPath)).toBe("sess-token-1");
+    // The candidate — not the proven-wrong resolved key — is persisted.
+    const stored = readFileSync(w.paths.keyPath, "utf8");
+    expect(AtuinKey.decode(stored).equals(KEY_C)).toBe(true);
   });
 
   it("rolls back the session when the user cancels the wrong-key retry", async () => {

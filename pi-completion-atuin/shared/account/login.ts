@@ -800,16 +800,12 @@ export async function runLegacyLogin(
           "the encryption key did not match the server's data and no valid replacement was provided; session rolled back",
         );
       }
+      // Keep the retried candidate even when its re-verify is unreachable:
+      // it is the user's latest explicit key, while `resolvedKey` was already
+      // proven wrong by the first verdict.
       finalKey = retried.key;
       finalKind = retried.kind;
       verdict = retried.verified;
-      if (verdict === "unreachable") {
-        // Replacement key could not be verified; keep it anyway? No —
-        // upstream keeps the *machine* key on transient failure. Our
-        // resolved key was never persisted, so persist the resolved key.
-        finalKey = resolvedKey.key;
-        finalKind = resolvedKey.kind;
-      }
     } else if (verdict === "unreachable") {
       prompts.notify(
         "could not verify the encryption key against the server (network problem); " +
