@@ -60,7 +60,10 @@ export interface AtuinHistoryFilterSettings {
 }
 
 /** Spec-fixed defaults for every tunable extension setting. */
-export const DEFAULT_ATUIN_EXTENSION_SETTINGS = {
+export const DEFAULT_ATUIN_EXTENSION_SETTINGS: {
+  backend: AtuinBackend;
+  completion: AtuinCompletionSettings;
+} = {
   backend: "auto",
   completion: {
     inlineCompletion: true,
@@ -68,7 +71,7 @@ export const DEFAULT_ATUIN_EXTENSION_SETTINGS = {
     excludeFailedInline: true,
     maxInlineSuggestions: 10,
   },
-} as const;
+};
 
 /**
  * Structural mirror of `SettingDefinition` from
