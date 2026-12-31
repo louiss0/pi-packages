@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { AtuinKey } from "../crypto/key";
 import {
+  decryptSync,
   encryptSync,
   packEncryptedData,
   recordImplicitAssertion,
@@ -26,6 +27,7 @@ import {
   manifestBody,
   type BlobRecordFields,
 } from "../../test/packfile-fixtures";
+import { unpackPackfileRecords } from "../packfile/blob";
 import {
   createNodeHistoryWriterDeps,
   openHistoryWriteStore,
@@ -84,6 +86,18 @@ interface FakeServer {
   statusCalls: number;
   /** Manifest ids whose blob was fetched through the presigned URL. */
   blobFetches: string[];
+  /** Ordered `descriptor:`/`put:`/`confirm:`/`post:` events. */
+  events: string[];
+  /** Packfile upload descriptors received via `POST /api/v0/packfiles`. */
+  packfileUploads: {
+    manifestId: string;
+    records: string[];
+    packfileSizeBytes: number;
+  }[];
+  /** Blob bytes PUT to presigned `/files/upload/{id}` URLs, by manifest id. */
+  uploadedBlobs: Map<string, Uint8Array>;
+  /** Manifest ids confirmed via `POST /api/v0/packfiles/{id}/confirm`. */
+  packfileConfirms: string[];
 }
 
 function jsonResponse(
@@ -125,6 +139,10 @@ function fakeServer(remote: {
     nextCalls: 0,
     statusCalls: 0,
     blobFetches: [],
+    events: [],
+    packfileUploads: [],
+    uploadedBlobs: new Map(),
+    packfileConfirms: [],
     fetch: async (url, init) => {
       const u = new URL(url);
       if (u.pathname.endsWith("/api/v0/capabilities")) {
@@ -132,6 +150,44 @@ function fakeServer(remote: {
           version: "1",
           capabilities: remote.capabilities ?? {},
         });
+      }
+      // Packfile upload: descriptor -> presigned PUT -> confirm.
+      if (u.pathname === "/api/v0/packfiles" && init.method === "POST") {
+        const body = JSON.parse(
+          typeof init.body === "string" ? init.body : "{}",
+        ) as {
+          manifest_id?: string;
+          records?: string[];
+          packfile_size_bytes?: number;
+        };
+        const manifestId = body.manifest_id ?? "";
+        state.packfileUploads.push({
+          manifestId,
+          records: body.records ?? [],
+          packfileSizeBytes: body.packfile_size_bytes ?? 0,
+        });
+        state.events.push(`descriptor:${manifestId}`);
+        return jsonResponse({
+          upload_url: `http://127.0.0.1:9/files/upload/${manifestId}`,
+        });
+      }
+      const confirmMatch = /\/api\/v0\/packfiles\/([0-9a-f-]+)\/confirm$/.exec(
+        u.pathname,
+      );
+      if (confirmMatch !== null && init.method === "POST") {
+        state.packfileConfirms.push(confirmMatch[1]!);
+        state.events.push(`confirm:${confirmMatch[1]}`);
+        return jsonResponse({});
+      }
+      const uploadMatch = /^\/files\/upload\/([0-9a-f-]+)$/.exec(u.pathname);
+      if (uploadMatch !== null && init.method === "PUT") {
+        const manifestId = uploadMatch[1]!;
+        state.uploadedBlobs.set(
+          manifestId,
+          init.body instanceof Uint8Array ? init.body : new Uint8Array(0),
+        );
+        state.events.push(`put:${manifestId}`);
+        return bytesResponse(new Uint8Array(0));
       }
       const packfileMatch = /\/api\/v0\/packfiles\/([0-9a-f-]+)$/.exec(
         u.pathname,
@@ -192,7 +248,13 @@ function fakeServer(remote: {
         );
       }
       if (u.pathname.endsWith("/api/v0/record") && init.method === "POST") {
-        state.posted.push(JSON.parse(init.body ?? "[]"));
+        const batch = JSON.parse(
+          typeof init.body === "string" ? init.body : "[]",
+        ) as { id?: string }[];
+        state.posted.push(batch);
+        for (const record of batch) {
+          state.events.push(`post:${record.id ?? ""}`);
+        }
         return jsonResponse({});
       }
       return {
@@ -261,6 +323,31 @@ function pushLocalRecord(payload: Uint8Array): void {
       cek: packed.cek,
     };
     records.pushUnique(row);
+  } finally {
+    records.close();
+  }
+}
+
+/**
+ * Push a plaintext `packfile` manifest record into the local records.db —
+ * what another Atuin component's `try_pack` would have written.
+ */
+function pushLocalManifest(id: string, body: string, idx = 0): void {
+  const records = openRecordsStore(
+    join(dataDir, "records.db"),
+    createNodeRecordsStoreDeps(),
+  );
+  try {
+    records.pushUnique({
+      id,
+      idx,
+      host: LOCAL_HOST,
+      tag: "packfile",
+      timestampNs: 1_700_000_000_000_000_000n,
+      version: "v1",
+      data: new TextEncoder().encode(body),
+      cek: new TextEncoder().encode(""),
+    });
   } finally {
     records.close();
   }
@@ -486,6 +573,106 @@ describe("SyncService — packfile download end to end", () => {
     // The manifest syncs opaquely; the blob is never fetched.
     expect(server.blobFetches).toEqual([]);
     expect(plaintextCount()).toBe(0);
+    service.close();
+  });
+});
+
+describe("SyncService — packfile upload end to end", () => {
+  const MANIFEST_ID = "00000000-0000-7000-8000-0000000000c1";
+  const HISTORY_RECORD_ID = "11111111-1111-7111-8111-111111111111";
+
+  function seedLocalPackfile(): void {
+    pushLocalRecord(new Uint8Array([1, 2, 3]));
+    pushLocalManifest(
+      MANIFEST_ID,
+      manifestBody({
+        hostId: LOCAL_HOST,
+        tag: "history",
+        startIdx: 0,
+        endIdx: 0,
+      }),
+    );
+  }
+
+  it("packs the covered history, uploads the blob, then posts the manifest", async () => {
+    seedLocalPackfile();
+    const server = fakeServer({
+      capabilities: {
+        "sh.atuin.server/records.packfile": {
+          version: 1,
+          record_count: 100,
+        },
+      },
+    });
+
+    const service = createSyncService(serviceDeps(server));
+    const result = await service.manualSync();
+    expect(result.status, JSON.stringify(result)).toBe("synced");
+    expect(result.uploaded).toBe(2); // loose history + manifest
+
+    // Descriptor -> presigned PUT -> confirm, all for the manifest id.
+    expect(server.packfileUploads).toHaveLength(1);
+    const upload = server.packfileUploads[0]!;
+    expect(upload.manifestId).toBe(MANIFEST_ID);
+    expect(upload.records).toEqual([HISTORY_RECORD_ID]);
+    const blob = server.uploadedBlobs.get(MANIFEST_ID)!;
+    expect(upload.packfileSizeBytes).toBe(blob.length);
+    expect(server.packfileConfirms).toEqual([MANIFEST_ID]);
+
+    // The blob unpacks through the download-side decoder to the covered
+    // record's payload.
+    const unpacked = unpackPackfileRecords(blob, KEY, {
+      id: MANIFEST_ID,
+      idx: 0,
+      version: "v1",
+      hostId: LOCAL_HOST,
+      tag: "packfile",
+    });
+    expect(unpacked).toHaveLength(1);
+    expect(unpacked[0]!.id).toBe(HISTORY_RECORD_ID);
+    expect(unpacked[0]!.idx).toBe(0);
+    const payload = decryptSync(
+      unpacked[0]!.data,
+      KEY,
+      recordImplicitAssertion({
+        id: HISTORY_RECORD_ID,
+        idx: 0,
+        version: "v2",
+        tag: "history",
+        host: LOCAL_HOST,
+      }),
+    );
+    expect([...payload]).toEqual([1, 2, 3]);
+
+    // Both the loose history record and the manifest were posted, and the
+    // blob upload completed before the manifest post (upstream order).
+    const postedTags = server.posted
+      .flat()
+      .map((r) => (r as { tag?: string }).tag);
+    expect(postedTags).toContain("history");
+    expect(postedTags).toContain("packfile");
+    expect(server.events.indexOf(`put:${MANIFEST_ID}`)).toBeLessThan(
+      server.events.indexOf(`post:${MANIFEST_ID}`),
+    );
+    service.close();
+  });
+
+  it("leaves the manifest local-only when the server lacks the capability", async () => {
+    seedLocalPackfile();
+    const server = fakeServer({}); // no capabilities advertised
+
+    const service = createSyncService(serviceDeps(server));
+    const result = await service.manualSync();
+    expect(result.status, JSON.stringify(result)).toBe("synced");
+    expect(result.uploaded).toBe(1); // loose history only
+
+    expect(server.packfileUploads).toHaveLength(0);
+    expect(server.uploadedBlobs.size).toBe(0);
+    const postedTags = server.posted
+      .flat()
+      .map((r) => (r as { tag?: string }).tag);
+    expect(postedTags).toContain("history");
+    expect(postedTags).not.toContain("packfile");
     service.close();
   });
 });

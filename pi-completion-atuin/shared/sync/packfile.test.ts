@@ -25,9 +25,11 @@ import {
   manifestBody,
   type BlobRecordFields,
 } from "../../test/packfile-fixtures";
+import { unpackPackfileRecords } from "../packfile/blob";
 import type { SyncApiClient, SyncRecordsEndpoint } from "./client";
 import type { JsonValue } from "./json";
 import { createPackfileDownloadHooks } from "./packfile";
+import { createPackfileUploadHooks } from "./packfile-upload";
 import { createSyncSession, type SyncSession } from "./session";
 import { CAP_PACKFILE, type SyncRecord } from "./wire";
 
@@ -53,6 +55,16 @@ class FakePackfileServer implements SyncApiClient {
   readonly blobRequests: string[] = [];
   /** When set, `downloadPackfile` rejects with this error. */
   blobError: Error | undefined;
+  /** Recorded `uploadPackfile` calls, in order. */
+  readonly uploads: {
+    manifestId: string;
+    recordIds: string[];
+    blob: Uint8Array;
+  }[] = [];
+  /** When set, `uploadPackfile` rejects with this error. */
+  uploadError: Error | undefined;
+  /** Ordered `post:<id>` / `upload:<id>` events for ordering assertions. */
+  readonly events: string[] = [];
 
   constructor(private readonly capabilities: Record<string, JsonValue> = {}) {}
 
@@ -110,7 +122,11 @@ class FakePackfileServer implements SyncApiClient {
     };
   }
 
-  postRecords(): Promise<void> {
+  postRecords(records: SyncRecord[]): Promise<void> {
+    for (const record of records) {
+      this.events.push(`post:${record.id}`);
+      this.add(record);
+    }
     return Promise.resolve();
   }
 
@@ -126,6 +142,17 @@ class FakePackfileServer implements SyncApiClient {
       return Promise.reject(new Error(`no blob for manifest ${manifestId}`));
     }
     return Promise.resolve(blob);
+  }
+
+  uploadPackfile(
+    manifestId: string,
+    recordIds: readonly string[],
+    blob: Uint8Array,
+  ): Promise<void> {
+    if (this.uploadError !== undefined) return Promise.reject(this.uploadError);
+    this.uploads.push({ manifestId, recordIds: [...recordIds], blob });
+    this.events.push(`upload:${manifestId}`);
+    return Promise.resolve();
   }
 }
 
@@ -534,5 +561,203 @@ describe("packfile download — hook error classification", () => {
         createNodeRecordsStoreDeps(),
       );
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Upload (#66)
+// ---------------------------------------------------------------------------
+
+/** Decrypt a `StoredRecord`'s payload back to text for assertions. */
+function storedPayload(record: {
+  id: string;
+  idx: number;
+  hostId: string;
+  version: string;
+  tag: string;
+  data: { raw: string; cek: string };
+}): string {
+  return utf8Decode.decode(
+    decryptSync(
+      record.data,
+      KEY,
+      recordImplicitAssertion({
+        id: record.id,
+        idx: record.idx,
+        version: record.version,
+        tag: record.tag,
+        host: record.hostId,
+      }),
+    ),
+  );
+}
+
+function mkUploadSession(
+  target: FakePackfileServer = server,
+  hooks?: Parameters<typeof createSyncSession>[0]["packfiles"],
+): SyncSession {
+  return createSyncSession({
+    client: target,
+    store,
+    packfiles:
+      hooks ??
+      ({
+        ...createPackfileDownloadHooks({ client: target, store }),
+        ...createPackfileUploadHooks({ client: target, store }),
+      } as const),
+  });
+}
+
+describe("packfile upload — session integration", () => {
+  it("packs covered history, uploads the blob, then posts the manifest", async () => {
+    // Local: history idx 0..=2 plus the manifest covering them.
+    const covered = [0, 1, 2].map((i) =>
+      encryptedRecord("history", i, blobPayload(`local-${i}`)),
+    );
+    pushLocal(store, covered);
+    const manifest = manifestRecord(
+      0,
+      manifestBody({ hostId: HOST, tag: "history", startIdx: 0, endIdx: 2 }),
+    );
+    pushLocal(store, [manifest]);
+
+    const result = await mkUploadSession().keyed(KEY).sync();
+
+    // 3 loose history records + 1 manifest record.
+    expect(result.uploaded).toBe(4);
+    expect(server.uploads).toHaveLength(1);
+    const upload = server.uploads[0]!;
+    expect(upload.manifestId).toBe(manifest.id);
+    expect(upload.recordIds).toEqual(covered.map((r) => r.id));
+
+    // The blob round-trips through the same decoder the download path uses.
+    const unpacked = unpackPackfileRecords(upload.blob, KEY, manifest);
+    expect(unpacked.map((r) => r.id)).toEqual(upload.recordIds);
+    expect(unpacked.map((r) => r.idx)).toEqual([0, 1, 2]);
+    expect(unpacked.map(storedPayload)).toEqual([
+      "local-0",
+      "local-1",
+      "local-2",
+    ]);
+
+    // Upstream order: blobs upload before the manifest records post.
+    expect(server.events.indexOf(`upload:${manifest.id}`)).toBeLessThan(
+      server.events.indexOf(`post:${manifest.id}`),
+    );
+    // The covered history still posts as loose records.
+    for (const record of covered) {
+      expect(server.events).toContain(`post:${record.id}`);
+    }
+  });
+
+  it("packs every manifest in a multi-manifest page", async () => {
+    const firstCovered = [0, 1].map((i) =>
+      encryptedRecord("history", i, blobPayload(`a-${i}`)),
+    );
+    const secondCovered = [2, 3].map((i) =>
+      encryptedRecord("history", i, blobPayload(`b-${i}`)),
+    );
+    pushLocal(store, [...firstCovered, ...secondCovered]);
+    const first = manifestRecord(
+      0,
+      manifestBody({ hostId: HOST, tag: "history", startIdx: 0, endIdx: 1 }),
+    );
+    const second = manifestRecord(
+      1,
+      manifestBody({ hostId: HOST, tag: "history", startIdx: 2, endIdx: 3 }),
+    );
+    pushLocal(store, [first, second]);
+
+    const result = await mkUploadSession().keyed(KEY).sync();
+
+    expect(result.uploaded).toBe(6); // 4 history + 2 manifests
+    expect(server.uploads.map((u) => u.manifestId).sort()).toEqual(
+      [first.id, second.id].sort(),
+    );
+    for (const upload of server.uploads) {
+      const manifest = upload.manifestId === first.id ? first : second;
+      const expected = manifest === first ? firstCovered : secondCovered;
+      expect(upload.recordIds).toEqual(expected.map((r) => r.id));
+      const unpacked = unpackPackfileRecords(upload.blob, KEY, manifest);
+      expect(unpacked.map((r) => r.idx)).toEqual(expected.map((r) => r.idx));
+    }
+  });
+
+  it("fails closed on a malformed local manifest", async () => {
+    const covered = [0, 1].map((i) =>
+      encryptedRecord("history", i, blobPayload(`local-${i}`)),
+    );
+    pushLocal(store, covered);
+    const bad = manifestRecord(0, "001{not json");
+    pushLocal(store, [bad]);
+
+    await expect(mkUploadSession().keyed(KEY).sync()).rejects.toMatchObject({
+      kind: "remote-request",
+    });
+
+    // The malformed manifest was never posted or uploaded; the covered
+    // history still went up as loose records before the packfile op.
+    expect(server.uploads).toHaveLength(0);
+    expect(server.events).not.toContain(`post:${bad.id}`);
+    for (const record of covered) {
+      expect(server.events).toContain(`post:${record.id}`);
+    }
+  });
+
+  it("fails closed when the blob upload fails", async () => {
+    const history = encryptedRecord("history", 0, blobPayload("local-0"));
+    const manifest = manifestRecord(
+      0,
+      manifestBody({ hostId: HOST, tag: "history", startIdx: 0, endIdx: 0 }),
+    );
+    pushLocal(store, [history, manifest]);
+    server.uploadError = new Error("presigned PUT rejected");
+
+    await expect(mkUploadSession().keyed(KEY).sync()).rejects.toMatchObject({
+      kind: "remote-request",
+    });
+    // Loose history went up; the manifest was neither uploaded nor posted.
+    expect(server.events).toContain(`post:${history.id}`);
+    expect(server.events).not.toContain(`post:${manifest.id}`);
+    expect(server.uploads).toHaveLength(0);
+  });
+
+  it("skips the packfile op entirely without the capability", async () => {
+    const bare = new FakePackfileServer(); // no capabilities at all
+    const history = encryptedRecord("history", 0, blobPayload("local-0"));
+    const manifest = manifestRecord(
+      0,
+      manifestBody({ hostId: HOST, tag: "history", startIdx: 0, endIdx: 0 }),
+    );
+    pushLocal(store, [history, manifest]);
+
+    const result = await mkUploadSession(bare).keyed(KEY).sync();
+
+    // Loose history covers the range, so only it uploads; the manifest
+    // stays local-only like an old upstream client.
+    expect(result.uploaded).toBe(1);
+    expect(bare.uploads).toHaveLength(0);
+    expect(bare.events).toContain(`post:${history.id}`);
+    expect(bare.events).not.toContain(`post:${manifest.id}`);
+  });
+
+  it("skips the packfile op when the upload hook is absent", async () => {
+    const history = encryptedRecord("history", 0, blobPayload("local-0"));
+    const manifest = manifestRecord(
+      0,
+      manifestBody({ hostId: HOST, tag: "history", startIdx: 0, endIdx: 0 }),
+    );
+    pushLocal(store, [history, manifest]);
+
+    const result = await mkUploadSession(server, {
+      ...createPackfileDownloadHooks({ client: server, store }),
+    })
+      .keyed(KEY)
+      .sync();
+
+    expect(result.uploaded).toBe(1);
+    expect(server.uploads).toHaveLength(0);
+    expect(server.events).toContain(`post:${history.id}`);
+    expect(server.events).not.toContain(`post:${manifest.id}`);
   });
 });
