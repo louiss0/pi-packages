@@ -1,0 +1,62 @@
+/**
+ * Typed errors for the account/login flow. Codes are stable strings the
+ * entrypoint maps to user-facing notifications; messages never contain
+ * secrets (session tokens, passwords, keys, mnemonics).
+ */
+
+export type AtuinAccountErrorCode =
+  /** User cancelled a prompt (Esc) or backed out of the flow. */
+  | "account.cancelled"
+  /** A verified enabled Atuin daemon is running; direct mutation refused. */
+  | "account.daemon-active"
+  /** The selected server speaks the Hub protocol; Hub login is a later ticket. */
+  | "account.hub-unsupported"
+  /** A legacy session already exists; logout first. */
+  | "account.already-logged-in"
+  /** The server address argument or prompt produced an invalid URL. */
+  | "account.invalid-address"
+  /** Username prompt returned empty. */
+  | "account.username-required"
+  /** `ATUIN_ENCRYPTION_KEY` or a typed key/mnemonic did not decode. */
+  | "account.key-invalid"
+  /** The on-disk key file exists but cannot be decoded. */
+  | "account.keyfile-invalid"
+  /** Writing the resolved key would strand records it cannot decrypt. */
+  | "account.residual-records"
+  /** Remote key verification failed and no valid key was supplied. */
+  | "account.wrong-key"
+  /** Interactive login requires the TUI (no prompt surface available). */
+  | "account.headless"
+  /** config.toml could not be read or written. */
+  | "account.config"
+  /** Network/HTTP failure talking to the sync server. */
+  | "account.http"
+  /** Server did not present a compatible `atuin-version` header. */
+  | "account.version"
+  /** The login request itself was rejected by the server. */
+  | "account.login-failed"
+  /** meta.db could not be opened or written. */
+  | "account.meta";
+
+export class AtuinAccountError extends Error {
+  readonly code: AtuinAccountErrorCode;
+
+  constructor(
+    code: AtuinAccountErrorCode,
+    message: string,
+    options?: { cause?: unknown },
+  ) {
+    super(message);
+    this.name = "AtuinAccountError";
+    this.code = code;
+    if (options?.cause !== undefined) this.cause = options.cause;
+  }
+}
+
+export function accountError(
+  code: AtuinAccountErrorCode,
+  message: string,
+  cause?: unknown,
+): AtuinAccountError {
+  return new AtuinAccountError(code, message, { cause });
+}

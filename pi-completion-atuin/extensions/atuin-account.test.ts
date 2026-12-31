@@ -2,27 +2,43 @@ import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 
 import piAtuinAccount from "./atuin-account";
+import { accountError } from "../shared/account/errors";
+import type {
+  AtuinLoginDeps,
+  LegacyLoginOptions,
+  LegacyLoginResult,
+  LoginPrompts,
+} from "../shared/account/login";
 import { baseSnapshot } from "../test/snapshot-fixture";
 import { makeExtensionApi } from "../test/pi-mock";
 import type { AtuinBackend } from "../shared/settings";
 
-function makeCommandContext() {
+function makeCommandContext(overrides: Record<string, unknown> = {}) {
   return {
     cwd: "/work",
+    mode: "tui",
+    hasUI: true,
     ui: {
       custom: vi.fn().mockResolvedValue(null),
       notify: vi.fn(),
+      select: vi.fn(),
+      input: vi.fn(),
+      confirm: vi.fn(),
     },
+    ...overrides,
   } as unknown as ExtensionCommandContext;
 }
 
 function registerAndGetHandler(
   dependencies: Parameters<typeof piAtuinAccount>[1] = {},
+  commandName = "atuin",
 ) {
   const pi = makeExtensionApi();
   piAtuinAccount(pi, dependencies);
   const registerCommand = pi.registerCommand as ReturnType<typeof vi.fn>;
-  const call = registerCommand.mock.calls.find(([name]) => name === "atuin");
+  const call = registerCommand.mock.calls.find(
+    ([name]) => name === commandName,
+  );
   expect(call).toBeDefined();
   return call![1] as {
     handler: (args: string, ctx: ExtensionCommandContext) => Promise<void>;
@@ -101,5 +117,226 @@ describe("piAtuinAccount", () => {
     const ctx = makeCommandContext();
     await command.handler("", ctx);
     expect(ctx.ui.notify).toHaveBeenCalledWith("boom", "error");
+  });
+});
+
+describe("/atuin:login", () => {
+  const loginResult: LegacyLoginResult = {
+    address: "https://sync.example.com/",
+    server: "sync.example.com",
+    protocol: "legacy",
+    key: "generated",
+    keyVerified: "remote",
+    configChanged: true,
+  };
+
+  it("registers the atuin:login command", () => {
+    const pi = makeExtensionApi();
+    piAtuinAccount(pi);
+    const registerCommand = pi.registerCommand as ReturnType<typeof vi.fn>;
+    expect(registerCommand).toHaveBeenCalledWith(
+      "atuin:login",
+      expect.objectContaining({ description: expect.any(String) }),
+    );
+  });
+
+  it("refuses to run without a UI surface", async () => {
+    const runLogin = vi.fn();
+    const command = registerAndGetHandler(
+      { readSetting: () => "auto", runLogin },
+      "atuin:login",
+    );
+    const ctx = makeCommandContext({ hasUI: false });
+    await command.handler("", ctx);
+    expect(runLogin).not.toHaveBeenCalled();
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("interactive"),
+      "error",
+    );
+  });
+
+  it("passes the address argument through and notifies the result", async () => {
+    const seen: { options?: LegacyLoginOptions } = {};
+    const runLogin = vi.fn(
+      async (_deps: AtuinLoginDeps, options: LegacyLoginOptions) => {
+        seen.options = options;
+        return loginResult;
+      },
+    );
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runLogin,
+        createLoginDeps: () => ({}) as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:login",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("  https://sync.example.com  ", ctx);
+    expect(seen.options).toEqual({
+      addressArg: "https://sync.example.com",
+    });
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("sync.example.com"),
+      "info",
+    );
+  });
+
+  it("omits the address option for bare /atuin:login", async () => {
+    const seen: { options?: LegacyLoginOptions } = {};
+    const runLogin = vi.fn(
+      async (_deps: AtuinLoginDeps, options: LegacyLoginOptions) => {
+        seen.options = options;
+        return loginResult;
+      },
+    );
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runLogin,
+        createLoginDeps: () => ({}) as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:login",
+    );
+    await command.handler("   ", makeCommandContext());
+    expect(seen.options).toEqual({});
+  });
+
+  it("maps AtuinAccountError to a notification and swallows it", async () => {
+    const runLogin = vi.fn(async () => {
+      throw accountError("account.daemon-active", "daemon is running");
+    });
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runLogin,
+        createLoginDeps: () => ({}) as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:login",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("", ctx);
+    expect(ctx.ui.notify).toHaveBeenCalledWith("daemon is running", "error");
+  });
+
+  it("reports cancellation at info level", async () => {
+    const runLogin = vi.fn(async () => {
+      throw accountError("account.cancelled", "login cancelled");
+    });
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runLogin,
+        createLoginDeps: () => ({}) as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:login",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("", ctx);
+    expect(ctx.ui.notify).toHaveBeenCalledWith("login cancelled", "info");
+  });
+
+  it("adapts ctx.ui into LoginPrompts (select label→value, masked secret)", async () => {
+    let capturedPrompts: LoginPrompts | undefined;
+    const runLogin = vi.fn(async (deps: AtuinLoginDeps) => {
+      capturedPrompts = deps.prompts;
+      return loginResult;
+    });
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runLogin,
+        inspectLoginState: () => baseSnapshot(),
+        createLoginDeps: (input) => {
+          capturedPrompts = input.prompts;
+          return { prompts: input.prompts } as unknown as AtuinLoginDeps;
+        },
+      },
+      "atuin:login",
+    );
+
+    const ctx = makeCommandContext();
+    (ctx.ui.select as ReturnType<typeof vi.fn>).mockResolvedValue(
+      "Legacy (username + password)",
+    );
+    (ctx.ui.input as ReturnType<typeof vi.fn>).mockResolvedValue("alice");
+    // Masked overlay: type "s3cret" then press Enter.
+    (ctx.ui.custom as ReturnType<typeof vi.fn>).mockImplementation(
+      (
+        factory: (
+          tui: unknown,
+          theme: unknown,
+          kb: unknown,
+          done: (v: string | undefined) => void,
+        ) => { handleInput(d: string): void },
+      ) =>
+        new Promise<string | undefined>((resolve) => {
+          const component = factory(
+            {},
+            { fg: (_c: string, t: string) => t },
+            {},
+            resolve,
+          );
+          for (const ch of "s3cret") component.handleInput(ch);
+          component.handleInput("\r");
+        }),
+    );
+
+    await command.handler("", ctx);
+
+    expect(capturedPrompts).toBeDefined();
+    const prompts = capturedPrompts!;
+
+    // select: labels are shown, the option value comes back.
+    const picked = await prompts.select({
+      title: "protocol?",
+      options: [
+        { value: "legacy", label: "Legacy (username + password)" },
+        { value: "hub", label: "Hub" },
+      ],
+    });
+    expect(picked).toBe("legacy");
+    expect(ctx.ui.select).toHaveBeenCalledWith("protocol?", [
+      "Legacy (username + password)",
+      "Hub",
+    ]);
+
+    // text delegates to ui.input.
+    await expect(
+      prompts.text({ title: "user", placeholder: "name" }),
+    ).resolves.toBe("alice");
+
+    // secret goes through the masked overlay and returns the typed value.
+    await expect(
+      prompts.secret({ title: "pw", allowEmpty: false }),
+    ).resolves.toBe("s3cret");
+
+    // Escape cancels the masked overlay → undefined.
+    (ctx.ui.custom as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      (
+        factory: (
+          tui: unknown,
+          theme: unknown,
+          kb: unknown,
+          done: (v: string | undefined) => void,
+        ) => { handleInput(d: string): void },
+      ) =>
+        new Promise<string | undefined>((resolve) => {
+          const component = factory(
+            {},
+            { fg: (_c: string, t: string) => t },
+            {},
+            resolve,
+          );
+          component.handleInput("\x1b");
+        }),
+    );
+    await expect(
+      prompts.secret({ title: "pw", allowEmpty: true }),
+    ).resolves.toBeUndefined();
   });
 });
