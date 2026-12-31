@@ -1,10 +1,12 @@
 /**
- * Production dependency wiring for `runLegacyLogin`: real filesystem, real
+ * Production dependency wiring for the account flows (`runLogin`,
+ * `runLegacyRegister`, `runAtuinLogout`): real filesystem, real
  * `node:sqlite` handles, global `fetch`, and the one-time backup writer.
  * Prompt and inspection surfaces stay injectable because they depend on the
  * calling extension context.
  */
 
+import { spawn } from "node:child_process";
 import {
   closeSync,
   mkdirSync,
@@ -13,6 +15,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
+import { hostname as osHostname } from "node:os";
 import { dirname, join } from "node:path";
 
 import { secureRandomBytes } from "../crypto/random";
@@ -62,6 +65,62 @@ const nodeFetch: HttpFetch = async (url, init) => {
   };
 };
 
+function nonemptyEnv(value: string | undefined): value is string {
+  return value !== undefined && value !== "";
+}
+
+/**
+ * Best-effort browser opener mirroring upstream `browser_launcher`
+ * (`crates/atuin-client/src/hub.rs`): never opens over SSH (the browser
+ * would appear on the remote desktop), uses the platform launcher
+ * (`open`/`explorer`/`xdg-open`), and returns `false` when no visible
+ * browser exists so the caller displays the URL instead.
+ */
+function createBrowserOpener(
+  env: Record<string, string | undefined>,
+): (url: string) => boolean {
+  return (url) => {
+    if (nonemptyEnv(env["SSH_CONNECTION"]) || nonemptyEnv(env["SSH_TTY"])) {
+      return false;
+    }
+    let program: string;
+    if (process.platform === "darwin") {
+      program = "open";
+    } else if (process.platform === "win32") {
+      // `cmd /c start` would need quoting for `&` in URLs; explorer takes
+      // the URL as-is (upstream comment).
+      program = "explorer";
+    } else if (
+      nonemptyEnv(env["DISPLAY"]) ||
+      nonemptyEnv(env["WAYLAND_DISPLAY"])
+    ) {
+      program = "xdg-open";
+    } else {
+      return false;
+    }
+    try {
+      // Detached + unref'd: launchers can block until the browser exits,
+      // and the auth poll must not wait on them.
+      const child = spawn(program, [url], {
+        stdio: "ignore",
+        detached: true,
+      });
+      child.on("error", () => {
+        // A failed launcher surfaces as `false` only when spawn itself
+        // throws; async spawn errors are best-effort like upstream.
+      });
+      child.unref();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export interface NodeLoginDepsInput {
   prompts: LoginPrompts;
   inspectState: () => AtuinStateSnapshot;
@@ -85,6 +144,12 @@ export function createNodeLoginDeps(input: NodeLoginDepsInput): AtuinLoginDeps {
     inspectState: input.inspectState,
     backup: createNodeBackupDeps(),
     randomBytes: secureRandomBytes,
+    openBrowser: createBrowserOpener(
+      process.env as Record<string, string | undefined>,
+    ),
+    hostname: osHostname,
+    now: () => Date.now(),
+    sleep: defaultSleep,
     ...input.overrides,
   };
 }

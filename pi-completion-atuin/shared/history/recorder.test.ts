@@ -23,6 +23,7 @@ import {
 } from "../state/meta";
 import { BACKUP_DIR_NAME } from "../state/backup";
 import {
+  AUTHOR_KIND_AGENT,
   AUTHOR_KIND_USER,
   serializeHistoryCreateRecord,
   type HistoryRecordFields,
@@ -32,6 +33,7 @@ import {
   createNodeHistoryRecorderDeps,
   type HistoryRecorder,
   type HistoryRecorderDeps,
+  type HistoryRecordNotice,
   type ShellExecOperations,
 } from "./recorder";
 
@@ -410,5 +412,135 @@ describe("createHistoryRecorder — recording pipeline", () => {
     expect(notices.some((n) => n.message.includes("failed-command"))).toBe(
       true,
     );
+  });
+});
+
+describe("createHistoryRecorder — agent execution recording", () => {
+  function recordAgent(
+    recorder: HistoryRecorder,
+    overrides: Partial<
+      Parameters<HistoryRecorder["recordAgentExecution"]>[0]
+    > = {},
+    reporter?: (notice: HistoryRecordNotice) => void,
+  ): void {
+    recorder.recordAgentExecution(
+      {
+        command: "npm test",
+        cwd: dir,
+        shell: "powershell",
+        timestampNs: START_NS,
+        durationNs: STEP_NS,
+        exitCode: 0,
+        ...overrides,
+      },
+      reporter,
+    );
+  }
+
+  it("writes agent-attributed rows through the shared record-first path", () => {
+    makeLoggedInHome();
+    const recorder = makeRecorder({
+      // Agent records must not inherit user author/intent env overrides.
+      env: {
+        ATUIN_HOME: dir,
+        ATUIN_HISTORY_AUTHOR: "carol",
+        ATUIN_HISTORY_INTENT: "user intent",
+      },
+    });
+    expect(recorder.status).toBe("ready");
+
+    const workdir = join(dir, "agent-work");
+    mkdirSync(workdir, { recursive: true });
+    recordAgent(recorder, { cwd: workdir, shell: "powershell" });
+
+    const rows = historyRows();
+    expect(rows).toHaveLength(1);
+    const row = rows[0]!;
+    expect(row["command"]).toBe("npm test");
+    expect(row["cwd"]).toBe(workdir);
+    expect(row["author"]).toBe("pi");
+    expect(row["author_kind"]).toBe(BigInt(AUTHOR_KIND_AGENT));
+    expect(row["shell"]).toBe("powershell");
+    expect(row["intent"]).toBeNull();
+    expect(row["exit"]).toBe(0n);
+    expect(BigInt(row["timestamp"] as bigint)).toBe(START_NS);
+    expect(BigInt(row["duration"] as bigint)).toBe(STEP_NS);
+    // cmd_origin/hostname stay the machine identity, session shared with
+    // user commands (same stable per-Pi-session id).
+    expect(row["hostname"]).toBe("testhost:alice");
+    expect(row["session"]).toBe("00000000-0000-7000-8000-000000000001");
+
+    // The encrypted records.db row exists for the same write.
+    expect(storeRows()).toHaveLength(1);
+    expect(backupComplete()).toBe(true);
+  });
+
+  it("shares the Atuin session id with user recordings", async () => {
+    makeLoggedInHome();
+    const recorder = makeRecorder();
+    expect(recorder.status).toBe("ready");
+
+    const { ops } = makeOps(0);
+    await recorder.wrapExec(ops, "ls", dir).exec("ls", dir, EXEC_OPTIONS);
+    recordAgent(recorder);
+
+    const rows = historyRows();
+    expect(rows).toHaveLength(2);
+    // Same-timestamp rows: assert by author_kind, not position.
+    const userRow = rows.find(
+      (r) => r["author_kind"] === BigInt(AUTHOR_KIND_USER),
+    );
+    const agentRow = rows.find(
+      (r) => r["author_kind"] === BigInt(AUTHOR_KIND_AGENT),
+    );
+    expect(userRow).toBeDefined();
+    expect(agentRow).toBeDefined();
+    expect(userRow!["session"]).toBe(agentRow!["session"]);
+  });
+
+  it("stores exit -1 when the exit code is unobserved", () => {
+    makeLoggedInHome();
+    const recorder = makeRecorder();
+    recordAgent(recorder, { exitCode: null });
+    const rows = historyRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!["exit"]).toBe(-1n);
+  });
+
+  it("routes structured notices to the provided reporter, not deps.notify", () => {
+    makeLoggedInHome();
+    const recorder = makeRecorder();
+    const agentNotices: HistoryRecordNotice[] = [];
+
+    recordAgent(recorder, { command: " ls" }, (n) => agentNotices.push(n));
+
+    expect(agentNotices).toEqual([
+      { kind: "filtered", reason: "leading-space" },
+    ]);
+    expect(historyRows()).toHaveLength(0);
+    // deps.notify (the `notices` array) saw nothing — aggregation owns it.
+    expect(notices).toHaveLength(0);
+  });
+
+  it("falls back to deps.notify when no reporter is given", () => {
+    makeLoggedInHome();
+    const recorder = makeRecorder();
+    recordAgent(recorder, { command: " ls" });
+    expect(
+      notices.some(
+        (n) => n.level === "warning" && n.message.includes("filtered"),
+      ),
+    ).toBe(true);
+  });
+
+  it("is a no-op on a disabled recorder", () => {
+    dataDir = join(dir, "data");
+    mkdirSync(dataDir, { recursive: true });
+    const recorder = makeRecorder();
+    expect(recorder.status).toBe("disabled");
+    const agentNotices: HistoryRecordNotice[] = [];
+    recordAgent(recorder, {}, (n) => agentNotices.push(n));
+    expect(agentNotices).toHaveLength(0);
+    expect(historyRows()).toHaveLength(0);
   });
 });
