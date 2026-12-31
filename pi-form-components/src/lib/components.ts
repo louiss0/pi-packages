@@ -1037,7 +1037,9 @@ class MaskedValueLine implements Component {
     return [`${prompt}${visibleText}${cursorMarker}${cursorCell}${padding}`];
   }
 
-  invalidate(): void {}
+  invalidate(): void {
+    // Stateless: render() derives everything from the getters on each call.
+  }
 }
 
 /**
