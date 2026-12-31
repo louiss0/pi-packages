@@ -193,9 +193,7 @@ export function isWord(value: string): boolean {
   ) {
     return false;
   }
-  return (
-    /[<>\[\]&:(),{};]/.test(trimmed) || WORD_TYPES.has(asciiLower(trimmed))
-  );
+  return /[<>[\]&:(),{};]/.test(trimmed) || WORD_TYPES.has(asciiLower(trimmed));
 }
 
 function isSpared(spare: DetectorSpare, value: string): boolean {
