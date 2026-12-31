@@ -37,11 +37,21 @@ export type AtuinPickerTui = ConstructorParameters<typeof Picker<string>>[3];
 /**
  * Host actions the picker delegates to (issue #64). `deleteEntry` receives
  * the selected row's history id and returns true when the delete committed
- * — the picker then drops the row from its item list and the session
- * corpus so it cannot resurface while the picker stays open or is reopened.
+ * — synchronously or via a promise (daemon-routed deletes are async,
+ * issue #68) — at which point the picker drops the row from its item list
+ * and the session corpus so it cannot resurface while the picker stays
+ * open or is reopened.
  */
 export interface AtuinPickerActions {
-  deleteEntry?(historyId: string): boolean;
+  deleteEntry?(historyId: string): boolean | Promise<boolean>;
+}
+
+function isThenable(value: unknown): value is Promise<boolean> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as Promise<boolean>).then === "function"
+  );
 }
 
 /**
@@ -77,9 +87,22 @@ function createPickerActionHandler(
     if (id === "") {
       return true;
     }
-    if (deleteEntry(id)) {
+    const result = deleteEntry(id);
+    const dropRow = () => {
       picker.removeItem(id);
       removePickerCorpusRow(session.corpus, id);
+    };
+    if (isThenable(result)) {
+      // Async delete (daemon IPC): the row stays visible until the outcome
+      // resolves; a rejection is already surfaced by the action's notify.
+      void result.then(
+        (removed) => {
+          if (removed) dropRow();
+        },
+        () => undefined,
+      );
+    } else if (result) {
+      dropRow();
     }
     return true;
   };
@@ -273,16 +296,16 @@ export function createAtuinHistoryPickerController(
   };
 
   /**
-   * `AtuinPickerActions.deleteEntry`: run the tombstone-first delete and
-   * map the outcome onto a user-visible notice. Returns true only when the
-   * delete committed upstream (`deleted`, or `tombstoned` — the tombstone
-   * is durable and plaintext cleanup is pending reconciliation), which is
-   * when the picker drops the row.
+   * `AtuinPickerActions.deleteEntry`: run the tombstone-first (or
+   * daemon-routed) delete and map the outcome onto a user-visible notice.
+   * Resolves true only when the delete committed upstream (`deleted`, or
+   * `tombstoned` — the tombstone is durable and plaintext cleanup is
+   * pending reconciliation), which is when the picker drops the row.
    */
   const deleteEntry = (ctx: ExtensionContext) => {
     const notify = createSessionNotifier(ctx);
-    return (historyId: string): boolean => {
-      const outcome = ensureDeleter(ctx).deleteEntry(historyId);
+    return async (historyId: string): Promise<boolean> => {
+      const outcome = await ensureDeleter(ctx).deleteEntry(historyId);
       switch (outcome.status) {
         case "deleted":
           notify(`${EXTENSION_NAME}: history entry deleted`, "info");

@@ -29,6 +29,11 @@ import {
   type LoginPrompts,
 } from "./login";
 import { createNodeBackupDeps } from "../state/backup";
+import {
+  notRunningDaemonProbe,
+  unreachableDaemonProbe,
+  verifiedDaemonProbe,
+} from "../../test/fake-daemon";
 
 const KEY_A = AtuinKey.fromBytes(new Uint8Array(32).fill(11));
 const KEY_B = AtuinKey.fromBytes(new Uint8Array(32).fill(22));
@@ -57,6 +62,8 @@ interface WorldOptions {
   authState?: AtuinStateSnapshot["auth"]["state"];
   daemonEnabled?: boolean;
   daemonState?: AtuinStateSnapshot["daemon"]["state"];
+  /** Verified-IPC probe for the daemon coexistence guard (issue #68). */
+  probeDaemon?: AtuinLoginDeps["probeDaemon"];
   syncAddress?: string;
   syncProtocol?: "auto" | "hub" | "legacy" | "unknown";
   protocol?: AtuinStateSnapshot["config"]["protocol"];
@@ -233,6 +240,9 @@ function makeWorld(opts: WorldOptions = {}) {
     inspectState: snapshot,
     backup: createNodeBackupDeps(),
     randomBytes: (n) => GENERATED_KEY.asBytes().slice(0, n),
+    ...(opts.probeDaemon !== undefined
+      ? { probeDaemon: opts.probeDaemon }
+      : {}),
   };
 
   return {
@@ -374,6 +384,54 @@ describe("runLegacyLogin", () => {
     });
     expect(w.fetchCalls).toHaveLength(0);
     expect(w.queues.select).toHaveLength(0); // no prompts consumed
+  });
+
+  it("fails closed when verified IPC finds a daemon the heuristic missed", async () => {
+    // Heuristic sees a clean slate (enabled, pidfile absent) but IPC
+    // verifies a live daemon — key/session mutation must not proceed.
+    const { probe, session } = verifiedDaemonProbe();
+    const w = makeWorld({
+      daemonEnabled: true,
+      daemonState: "not-running",
+      probeDaemon: probe,
+    });
+    await expect(runLegacyLogin(w.deps, {})).rejects.toMatchObject({
+      code: "account.daemon-active",
+      message: expect.stringContaining("verified Atuin daemon"),
+    });
+    expect(session.close).toHaveBeenCalled();
+    expect(w.fetchCalls).toHaveLength(0);
+    expect(w.queues.select).toHaveLength(0);
+  });
+
+  it("fails closed when IPC is unverifiable even though the heuristic is clean", async () => {
+    const w = makeWorld({
+      daemonEnabled: true,
+      daemonState: "not-running",
+      probeDaemon: unreachableDaemonProbe(),
+    });
+    await expect(runLegacyLogin(w.deps, {})).rejects.toMatchObject({
+      code: "account.daemon-active",
+      message: expect.stringContaining("atuin daemon stop"),
+    });
+    expect(w.fetchCalls).toHaveLength(0);
+  });
+
+  it("proceeds with a notice when IPC verifies the enabled daemon is stopped", async () => {
+    const w = makeWorld({
+      daemonEnabled: true,
+      daemonState: "not-running",
+      probeDaemon: notRunningDaemonProbe(),
+    });
+    w.queues.select.push("custom", "legacy");
+    w.queues.text.push("https://sync.example.com", "alice");
+    w.queues.secret.push("pw", "");
+
+    const result = await runLegacyLogin(w.deps, {});
+    expect(result.protocol).toBe("legacy");
+    expect(
+      w.notifications.some((n) => n.message.includes("daemon is enabled")),
+    ).toBe(true);
   });
 
   it("refuses to log in when a legacy session already exists", async () => {

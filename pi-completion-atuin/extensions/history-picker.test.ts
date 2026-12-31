@@ -378,6 +378,50 @@ describe("AtuinHistoryPicker delete chord (ctrl+a d)", () => {
     expect(picker.value).toBe("row-a");
   });
 
+  it("drops the row only after an async deleteEntry resolves true", async () => {
+    const session = fakeSessionRows(["row-a", "row-b"]);
+    let resolveDelete: ((removed: boolean) => void) | undefined;
+    const deleteEntry = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveDelete = resolve;
+        }),
+    );
+    const { picker } = makePicker(session, { deleteEntry });
+
+    picker.handleInput(CTRL_A);
+    picker.handleInput("d");
+
+    expect(deleteEntry).toHaveBeenCalledWith("row-a");
+    // Pending: the row stays visible until the outcome resolves.
+    expect(session.corpus.ids).toEqual(["row-a", "row-b"]);
+
+    resolveDelete!(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(session.corpus.ids).toEqual(["row-b"]);
+    expect(session.corpus.byId.has("row-a")).toBe(false);
+  });
+
+  it("keeps the row when an async deleteEntry resolves false", async () => {
+    const session = fakeSessionRows(["row-a", "row-b"]);
+    let resolveDelete: ((removed: boolean) => void) | undefined;
+    const deleteEntry = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveDelete = resolve;
+        }),
+    );
+    const { picker } = makePicker(session, { deleteEntry });
+
+    picker.handleInput(CTRL_A);
+    picker.handleInput("d");
+    resolveDelete!(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(session.corpus.ids).toEqual(["row-a", "row-b"]);
+    expect(picker.value).toBe("row-a");
+  });
+
   it("is inert when no deleteEntry action is provided", () => {
     const session = fakeSessionRows(["row-a"]);
     const { picker } = makePicker(session);
@@ -438,7 +482,7 @@ function fakeDeleter(
 ): HistoryDeleter & { deleteEntry: ReturnType<typeof vi.fn> } {
   return {
     status: "ready",
-    deleteEntry: vi.fn(() => outcome),
+    deleteEntry: vi.fn(async () => outcome),
     close: vi.fn(),
   };
 }

@@ -19,6 +19,7 @@ import { hostname as osHostname } from "node:os";
 import { dirname, join } from "node:path";
 
 import { secureRandomBytes } from "../crypto/random";
+import { createDaemonIpcProbe } from "../daemon/routing";
 import { createNodeBackupDeps } from "../state/backup";
 import { createNodeDeps } from "../state/inspect";
 import { createNodeMetaDeps } from "../state/meta";
@@ -150,6 +151,16 @@ export function createNodeLoginDeps(input: NodeLoginDepsInput): AtuinLoginDeps {
     hostname: osHostname,
     now: () => Date.now(),
     sleep: defaultSleep,
+    // Verified daemon IPC for the coexistence guard (issue #68), aligned
+    // to the same env/fs view as `inspectState`.
+    probeDaemon: createDaemonIpcProbe({
+      env: process.env as Record<string, string | undefined>,
+      homeDir: inspectDeps.homeDir,
+      cwd: inspectDeps.cwd,
+      exists: inspectDeps.exists,
+      readText: inspectDeps.readText,
+      pidAlive: inspectDeps.pidAlive,
+    }),
     ...input.overrides,
   };
 }
@@ -176,6 +187,15 @@ export function createNodeLogoutDeps(
     },
     notify: input.notify,
     inspectState: input.inspectState,
+    // Verified daemon IPC for the coexistence guard (issue #68).
+    probeDaemon: createDaemonIpcProbe({
+      env: process.env as Record<string, string | undefined>,
+      homeDir: inspectDeps.homeDir,
+      cwd: inspectDeps.cwd,
+      exists: inspectDeps.exists,
+      readText: inspectDeps.readText,
+      pidAlive: inspectDeps.pidAlive,
+    }),
     ...input.overrides,
   };
 }

@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { openReadOnlySqlite } from "../../test/sqlite-fixtures";
 import { baseSnapshot } from "../../test/snapshot-fixture";
+import { verifiedDaemonProbe } from "../../test/fake-daemon";
 import { createNodeBackupDeps } from "../state/backup";
 import {
   createNodeMetaDeps,
@@ -45,6 +46,8 @@ interface WorldOptions {
   officialServer?: boolean;
   daemonEnabled?: boolean;
   daemonState?: AtuinStateSnapshot["daemon"]["state"];
+  /** Verified-IPC probe for the daemon coexistence guard (issue #68). */
+  probeDaemon?: AtuinLoginDeps["probeDaemon"];
   /**
    * Session material seeded into meta.db. `"absent"` leaves meta.db
    * missing entirely; an empty object creates an empty meta.db.
@@ -211,6 +214,9 @@ function makeWorld(opts: WorldOptions = {}) {
     prompts,
     inspectState: snapshot,
     backup: createNodeBackupDeps(),
+    ...(opts.probeDaemon !== undefined
+      ? { probeDaemon: opts.probeDaemon }
+      : {}),
   };
 
   return {
@@ -534,6 +540,22 @@ describe("runPasswordChange — guards", () => {
     await expect(runPasswordChange(w.deps)).rejects.toMatchObject({
       code: "account.daemon-active",
     });
+    expect(w.fetchCalls).toHaveLength(0);
+  });
+
+  it("fails closed when verified IPC finds a daemon the heuristic missed", async () => {
+    const { probe, session } = verifiedDaemonProbe();
+    const w = makeWorld({
+      protocol: "legacy",
+      daemonEnabled: true,
+      daemonState: "not-running",
+      probeDaemon: probe,
+      meta: { session: "sess-1" },
+    });
+    await expect(runPasswordChange(w.deps)).rejects.toMatchObject({
+      code: "account.daemon-active",
+    });
+    expect(session.close).toHaveBeenCalled();
     expect(w.fetchCalls).toHaveLength(0);
   });
 

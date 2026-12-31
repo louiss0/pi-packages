@@ -5,8 +5,9 @@
  *
  * Shared phases (used by the protocol dispatcher, the Hub flow, and the
  * legacy-only register flow):
- * 1. Fail closed when a verified enabled daemon is running (daemon IPC is a
- *    later ticket; direct mutation beside it is unsafe).
+ * 1. Fail closed when a daemon may be running — verified daemon IPC when
+ *    `deps.probeDaemon` is wired, else the pidfile heuristic — because
+ *    key/session mutations never run beside a live daemon (issue #68).
  * 2. Server selection: optional address argument or prompt, explicit
  *    legacy/Hub choice for self-hosted servers, targeted `config.toml`
  *    rewrite of `sync_address`/`sync_protocol` only.
@@ -33,6 +34,7 @@ import { AtuinKey } from "../crypto/key";
 import { overwriteKeyFile, storeKeyFile } from "../crypto/keyfile";
 import type { RandomBytesFn } from "../crypto/random";
 import { secureRandomBytes } from "../crypto/random";
+import type { DaemonProbe } from "../daemon/routing";
 import { ensureInitialBackup, type BackupDeps } from "../state/backup";
 import {
   planSyncConfigUpdate,
@@ -48,6 +50,7 @@ import {
 } from "../state/meta";
 import type { SqliteReader } from "../state/store";
 import type { AtuinStateSnapshot } from "../state/types";
+import { assertDaemonClearForAccountMutation } from "./daemon-guard";
 import { AtuinAccountError, accountError } from "./errors";
 import {
   createLegacySyncClient,
@@ -125,6 +128,13 @@ export interface AtuinLoginDeps {
   sleep?(ms: number): Promise<void>;
   /** Aborts the Hub browser sign-in poll; aborting stores no auth state. */
   cancelSignal?: AbortSignal;
+  /**
+   * Daemon IPC probe for the coexistence guard (issue #68). When provided,
+   * verified IPC — not just the pidfile heuristic — decides whether a
+   * daemon is running before key/session state is mutated; when absent the
+   * guard falls back to `snapshot.daemon` alone.
+   */
+  probeDaemon?: DaemonProbe;
 }
 
 export interface LoginOptions {
@@ -203,26 +213,18 @@ function isOfficialAddress(address: string): boolean {
 // ---------------------------------------------------------------------------
 
 /**
- * Fail closed when a verified enabled daemon is running; warn when it is
- * enabled but stopped (it picks up the new session on its next start).
- * Shared by every account flow's target preparation.
+ * Fail closed when a daemon may be running (issue #68 — verified IPC when
+ * `deps.probeDaemon` is wired, else the pidfile heuristic); warn when it is
+ * enabled but verified stopped (it picks up the new session on its next
+ * start). Shared by every account flow's target preparation.
  */
-function assertAccountDaemonStopped(
+async function assertAccountDaemonStopped(
   deps: AtuinLoginDeps,
   snapshot: AtuinStateSnapshot,
-): void {
-  const { prompts } = deps;
-  const daemon = snapshot.daemon;
-  if (daemon.enabled && daemon.state !== "not-running") {
-    throw accountError(
-      "account.daemon-active",
-      daemon.state === "running"
-        ? "the Atuin daemon is enabled and appears to be running; key and session changes must go through the atuin CLI while it runs (daemon control arrives in a later release)"
-        : "the Atuin daemon is enabled but its state could not be verified; refusing to change key/session state directly",
-    );
-  }
-  if (daemon.enabled) {
-    prompts.notify(
+): Promise<void> {
+  await assertDaemonClearForAccountMutation(deps.probeDaemon, snapshot.daemon);
+  if (snapshot.daemon.enabled) {
+    deps.prompts.notify(
       "Atuin daemon is enabled but not running; it will pick up the new session on its next start",
       "info",
     );
@@ -958,7 +960,7 @@ export async function resolveLoginTarget(
   options: LoginOptions = {},
 ): Promise<LoginTargetResolution> {
   const snapshot = deps.inspectState();
-  assertAccountDaemonStopped(deps, snapshot);
+  await assertAccountDaemonStopped(deps, snapshot);
   const target = await resolveServerTarget(deps, snapshot, options);
   return { snapshot, target };
 }
@@ -1044,7 +1046,7 @@ export async function prepareLegacyAccountTarget(
 ): Promise<PreparedLegacyAccountTarget> {
   const { prompts } = deps;
   const inspected = deps.inspectState();
-  assertAccountDaemonStopped(deps, inspected);
+  await assertAccountDaemonStopped(deps, inspected);
   const target = await resolveLegacyServerTarget(deps, inspected, addressArg);
   const committed = commitServerTargetConfig(
     deps,

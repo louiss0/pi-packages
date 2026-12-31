@@ -16,14 +16,16 @@
  *   projection is regenerable from `records.db`, which is left untouched.
  * - `records.db` (encrypted) is never opened for writing and never modified.
  *
- * Fail-closed rules mirror the rest of the package: a verified enabled or
- * unverifiable running daemon aborts before any mutation (daemon IPC/CLI
- * routing is a later ticket), and any existing store that must be mutated
- * but fails pinned-schema verification aborts the whole logout rather than
- * producing a partial, misreported state.
+ * Fail-closed rules mirror the rest of the package: a daemon that may be
+ * running aborts before any mutation — verified IPC when `probeDaemon` is
+ * wired, else the pidfile heuristic (issue #68) — and any existing store
+ * that must be mutated but fails pinned-schema verification aborts the
+ * whole logout rather than producing a partial, misreported state.
  */
 
+import type { DaemonProbe } from "../daemon/routing";
 import { PendingHistoryRecords } from "../history/materialize";
+import { assertDaemonClearForAccountMutation } from "./daemon-guard";
 import { AtuinAccountError, accountError } from "./errors";
 import {
   deleteSessions,
@@ -53,6 +55,11 @@ export interface AtuinLogoutDeps {
   notify(message: string, level: "info" | "warning" | "error"): void;
   /** Re-inspect Atuin state. */
   inspectState(): AtuinStateSnapshot;
+  /**
+   * Daemon IPC probe for the coexistence guard (issue #68); see
+   * `AtuinLoginDeps.probeDaemon`.
+   */
+  probeDaemon?: DaemonProbe;
 }
 
 export interface AtuinLogoutResult {
@@ -74,20 +81,12 @@ const AUTH_META_KEYS = [
   META_KEY_HUB_USER_ID,
 ] as const;
 
-function daemonGuard(
+async function daemonGuard(
   deps: AtuinLogoutDeps,
   snapshot: AtuinStateSnapshot,
-): void {
-  const daemon = snapshot.daemon;
-  if (daemon.enabled && daemon.state !== "not-running") {
-    throw accountError(
-      "account.daemon-active",
-      daemon.state === "running"
-        ? "the Atuin daemon is enabled and appears to be running; logout must go through the atuin CLI while it runs (daemon control arrives in a later release)"
-        : "the Atuin daemon is enabled but its state could not be verified; refusing to change key/session state directly",
-    );
-  }
-  if (daemon.enabled) {
+): Promise<void> {
+  await assertDaemonClearForAccountMutation(deps.probeDaemon, snapshot.daemon);
+  if (snapshot.daemon.enabled) {
     deps.notify(
       "Atuin daemon is enabled but not running; it will observe the cleared state on its next start",
       "info",
@@ -176,7 +175,7 @@ export async function runAtuinLogout(
   deps: AtuinLogoutDeps,
 ): Promise<AtuinLogoutResult> {
   const snapshot = deps.inspectState();
-  daemonGuard(deps, snapshot);
+  await daemonGuard(deps, snapshot);
 
   const cfg = snapshot.config;
   const notes: string[] = [];

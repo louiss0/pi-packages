@@ -7,7 +7,7 @@
 export type AtuinAccountErrorCode =
   /** User cancelled a prompt (Esc) or backed out of the flow. */
   | "account.cancelled"
-  /** A verified enabled Atuin daemon is running; direct mutation refused. */
+  /** A daemon may be running (verified or unverifiable); direct mutation refused. */
   | "account.daemon-active"
   /** The selected server speaks the Hub protocol but this flow is legacy-only. */
   | "account.hub-unsupported"

@@ -5,8 +5,10 @@
  * `HubAuthClient`) at the pinned 18.30.x boundary.
  *
  * Flow:
- * 1. Fail closed when a verified enabled daemon is running — a password
- *    mutation is an account-state change and daemon IPC is a later ticket.
+ * 1. Fail closed when a daemon may be running — verified IPC when
+ *    `deps.probeDaemon` is wired, else the pidfile heuristic (issue #68) —
+ *    because a password mutation is an account-state change that never
+ *    runs beside a live daemon.
  * 2. Require stored session material for the *effective* protocol: the
  *    legacy `session` slot for `legacy`, the Hub `hub_session` slot for
  *    `hub`. Either slot alone never satisfies the other protocol.
@@ -35,6 +37,7 @@ import {
   type MetaDb,
 } from "../state/meta";
 import type { AtuinStateSnapshot } from "../state/types";
+import { assertDaemonClearForAccountMutation } from "./daemon-guard";
 import { AtuinAccountError, accountError } from "./errors";
 import { createLegacySyncClient } from "./http";
 import { createHubClient, isHubApiToken } from "./hub-http";
@@ -60,22 +63,18 @@ function cancelled(): AtuinAccountError {
 // ---------------------------------------------------------------------------
 
 /**
- * Fail closed when a verified enabled daemon is running; warn when it is
- * enabled but stopped. Mirrors the login/logout daemon boundary — the
- * password change is a remote account mutation, not daemon-coordinated
- * state, so a stopped daemon needs no special handling beyond the notice.
+ * Fail closed when a daemon may be running; warn when it is enabled but
+ * verified stopped. Mirrors the login/logout daemon boundary (issue #68)
+ * — the password change is a remote account mutation, not
+ * daemon-coordinated state, so a stopped daemon needs no special handling
+ * beyond the notice.
  */
-function daemonGuard(deps: AtuinLoginDeps, snapshot: AtuinStateSnapshot): void {
-  const daemon = snapshot.daemon;
-  if (daemon.enabled && daemon.state !== "not-running") {
-    throw accountError(
-      "account.daemon-active",
-      daemon.state === "running"
-        ? "the Atuin daemon is enabled and appears to be running; password changes must go through the atuin CLI while it runs (daemon control arrives in a later release)"
-        : "the Atuin daemon is enabled but its state could not be verified; refusing to change account state directly",
-    );
-  }
-  if (daemon.enabled) {
+async function daemonGuard(
+  deps: AtuinLoginDeps,
+  snapshot: AtuinStateSnapshot,
+): Promise<void> {
+  await assertDaemonClearForAccountMutation(deps.probeDaemon, snapshot.daemon);
+  if (snapshot.daemon.enabled) {
     deps.prompts.notify(
       "Atuin daemon is enabled but not running; the password change applies on the server and needs no daemon coordination",
       "info",
@@ -204,7 +203,7 @@ export async function runPasswordChange(
   deps: AtuinLoginDeps,
 ): Promise<PasswordChangeResult> {
   const snapshot = deps.inspectState();
-  daemonGuard(deps, snapshot);
+  await daemonGuard(deps, snapshot);
 
   const cfg = snapshot.config;
 

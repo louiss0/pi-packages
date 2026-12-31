@@ -8,7 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AtuinKey } from "../crypto/key";
 import {
@@ -34,6 +34,11 @@ import {
 } from "../state/meta";
 import { BACKUP_DIR_NAME } from "../state/backup";
 import { createNodeRecordsStoreDeps, openRecordsStore } from "../records/store";
+import {
+  notRunningDaemonProbe,
+  unreachableDaemonProbe,
+  verifiedDaemonProbe,
+} from "../../test/fake-daemon";
 import {
   createNodeHistoryWriterDeps,
   openHistoryWriteStore,
@@ -232,13 +237,13 @@ afterEach(() => {
 });
 
 describe("createHistoryDeleter — gating", () => {
-  it("is disabled when meta.db does not exist", () => {
+  it("is disabled when meta.db does not exist", async () => {
     dataDir = join(dir, "data");
     mkdirSync(dataDir, { recursive: true });
     const deleter = makeDeleter();
     expect(deleter.status).toBe("disabled");
     expect(deleter.detail).toContain("meta.db");
-    expect(deleter.deleteEntry(ID_ONE)).toEqual({
+    expect(await deleter.deleteEntry(ID_ONE)).toEqual({
       status: "unavailable",
       detail: expect.stringContaining("meta.db"),
     });
@@ -275,7 +280,7 @@ describe("createHistoryDeleter — gating", () => {
 });
 
 describe("HistoryDeleter.deleteEntry", () => {
-  it("appends the encrypted tombstone first, then removes exactly one plaintext row", () => {
+  it("appends the encrypted tombstone first, then removes exactly one plaintext row", async () => {
     makeLoggedInHome();
     seedHistoryRows([
       historyRow({ id: ID_ONE, command: "git status" }),
@@ -288,7 +293,7 @@ describe("HistoryDeleter.deleteEntry", () => {
     const deleter = makeDeleter();
     expect(deleter.status).toBe("ready");
 
-    const outcome = deleter.deleteEntry(ID_ONE);
+    const outcome = await deleter.deleteEntry(ID_ONE);
     expect(outcome).toEqual({ status: "deleted" });
 
     // Exactly one execution row removed; the other is untouched.
@@ -308,7 +313,7 @@ describe("HistoryDeleter.deleteEntry", () => {
     expect(backupComplete()).toBe(true);
   });
 
-  it("deletes agent-authored rows too", () => {
+  it("deletes agent-authored rows too", async () => {
     makeLoggedInHome();
     seedHistoryRows([
       historyRow({
@@ -319,39 +324,41 @@ describe("HistoryDeleter.deleteEntry", () => {
       }),
     ]);
     const deleter = makeDeleter();
-    expect(deleter.deleteEntry(ID_AGENT)).toEqual({ status: "deleted" });
+    expect(await deleter.deleteEntry(ID_AGENT)).toEqual({ status: "deleted" });
     expect(plaintextIds()).toEqual([]);
     expect(decodedStorePayloads()).toEqual([
       { kind: "delete", historyId: ID_AGENT },
     ]);
   });
 
-  it("accepts hyphenated ids and writes the simple wire form", () => {
+  it("accepts hyphenated ids and writes the simple wire form", async () => {
     makeLoggedInHome();
     seedHistoryRows([historyRow({ id: ID_ONE })]);
     const deleter = makeDeleter();
     const hyphenated = `${ID_ONE.slice(0, 8)}-${ID_ONE.slice(8, 12)}-${ID_ONE.slice(12, 16)}-${ID_ONE.slice(16, 20)}-${ID_ONE.slice(20)}`;
-    expect(deleter.deleteEntry(hyphenated)).toEqual({ status: "deleted" });
+    expect(await deleter.deleteEntry(hyphenated)).toEqual({
+      status: "deleted",
+    });
     expect(plaintextIds()).toEqual([]);
     expect(decodedStorePayloads()).toEqual([
       { kind: "delete", historyId: ID_ONE },
     ]);
   });
 
-  it("fails without writing when the id is not a UUID", () => {
+  it("fails without writing when the id is not a UUID", async () => {
     makeLoggedInHome();
     seedHistoryRows([historyRow({ id: ID_ONE })]);
     const deleter = makeDeleter();
-    const outcome = deleter.deleteEntry("not-a-uuid");
+    const outcome = await deleter.deleteEntry("not-a-uuid");
     expect(outcome.status).toBe("failed");
     expect(plaintextIds()).toEqual([ID_ONE]);
     expect(storeRows()).toHaveLength(0);
   });
 
-  it("tombstones a row that has no local plaintext (remote-only delete propagates)", () => {
+  it("tombstones a row that has no local plaintext (remote-only delete propagates)", async () => {
     makeLoggedInHome();
     const deleter = makeDeleter();
-    expect(deleter.deleteEntry(ID_ONE)).toEqual({ status: "deleted" });
+    expect(await deleter.deleteEntry(ID_ONE)).toEqual({ status: "deleted" });
     expect(plaintextIds()).toEqual([]);
     expect(decodedStorePayloads()).toEqual([
       { kind: "delete", historyId: ID_ONE },
@@ -364,24 +371,102 @@ describe("HistoryDeleter.deleteEntry — daemon coexistence", () => {
     writeConfig("[daemon]\nenabled = true\n");
   }
 
-  it("fails closed when the daemon is enabled and verified running", () => {
+  it("routes the delete through DeleteHistory when a verified daemon answers", async () => {
     makeLoggedInHome();
     daemonConfig();
-    writePidfile(4242);
     seedHistoryRows([historyRow({ id: ID_ONE })]);
-    const deleter = makeDeleter({ pidAlive: () => true });
+    const { probe, session } = verifiedDaemonProbe();
+    const deleter = makeDeleter({ probeDaemon: probe });
 
-    const outcome = deleter.deleteEntry(ID_ONE);
+    const outcome = await deleter.deleteEntry(ID_ONE);
+    expect(outcome).toEqual({ status: "deleted" });
+
+    // The daemon owns the mutation: the hyphenated id went over IPC and
+    // the session was closed afterwards. No local tombstone or plaintext
+    // write happened — the daemon's own store pipeline handles both.
+    const hyphenated = `${ID_ONE.slice(0, 8)}-${ID_ONE.slice(8, 12)}-${ID_ONE.slice(12, 16)}-${ID_ONE.slice(16, 20)}-${ID_ONE.slice(20)}`;
+    expect(session.deleteHistory).toHaveBeenCalledTimes(1);
+    expect(session.deleteHistory).toHaveBeenCalledWith([hyphenated]);
+    expect(session.close).toHaveBeenCalledTimes(1);
+    expect(plaintextIds()).toEqual([ID_ONE]);
+    expect(storeRows()).toHaveLength(0);
+  });
+
+  it("reports a daemon DeleteHistory RPC failure without local fallback", async () => {
+    makeLoggedInHome();
+    daemonConfig();
+    seedHistoryRows([historyRow({ id: ID_ONE })]);
+    const { probe, session } = verifiedDaemonProbe({
+      deleteHistory: vi.fn(async () => {
+        throw new Error("daemon exploded");
+      }),
+    });
+    const deleter = makeDeleter({ probeDaemon: probe });
+
+    const outcome = await deleter.deleteEntry(ID_ONE);
+    expect(outcome.status).toBe("failed");
+    if (outcome.status === "failed") {
+      expect(outcome.detail).toContain("daemon exploded");
+    }
+    // No local mutation: upstream propagates daemon errors, no fallback.
+    expect(plaintextIds()).toEqual([ID_ONE]);
+    expect(storeRows()).toHaveLength(0);
+    expect(session.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed when daemon IPC is enabled but unverifiable", async () => {
+    makeLoggedInHome();
+    daemonConfig();
+    seedHistoryRows([historyRow({ id: ID_ONE })]);
+    const deleter = makeDeleter({ probeDaemon: unreachableDaemonProbe() });
+
+    const outcome = await deleter.deleteEntry(ID_ONE);
     expect(outcome.status).toBe("blocked");
     if (outcome.status === "blocked") {
-      expect(outcome.detail).toContain("daemon");
+      expect(outcome.detail).toContain("atuin daemon stop");
+      expect(outcome.detail).toContain("atuin history delete");
     }
     // Nothing was mutated: plaintext stays, no tombstone was appended.
     expect(plaintextIds()).toEqual([ID_ONE]);
     expect(storeRows()).toHaveLength(0);
   });
 
-  it("fails closed when the pidfile exists but liveness cannot be verified", () => {
+  it("fails closed when the probe itself throws", async () => {
+    makeLoggedInHome();
+    daemonConfig();
+    seedHistoryRows([historyRow({ id: ID_ONE })]);
+    const deleter = makeDeleter({
+      probeDaemon: async () => {
+        throw new Error("probe exploded");
+      },
+    });
+
+    const outcome = await deleter.deleteEntry(ID_ONE);
+    expect(outcome.status).toBe("blocked");
+    expect(plaintextIds()).toEqual([ID_ONE]);
+    expect(storeRows()).toHaveLength(0);
+  });
+
+  it("fails closed when IPC finds nothing but the pidfile pid is alive", async () => {
+    makeLoggedInHome();
+    daemonConfig();
+    writePidfile(4242);
+    seedHistoryRows([historyRow({ id: ID_ONE })]);
+    const deleter = makeDeleter({
+      pidAlive: () => true,
+      probeDaemon: notRunningDaemonProbe(),
+    });
+
+    const outcome = await deleter.deleteEntry(ID_ONE);
+    expect(outcome.status).toBe("blocked");
+    if (outcome.status === "blocked") {
+      expect(outcome.detail).toContain("pid 4242");
+    }
+    expect(plaintextIds()).toEqual([ID_ONE]);
+    expect(storeRows()).toHaveLength(0);
+  });
+
+  it("fails closed when the pidfile liveness probe throws", async () => {
     makeLoggedInHome();
     daemonConfig();
     writePidfile(4242);
@@ -390,59 +475,88 @@ describe("HistoryDeleter.deleteEntry — daemon coexistence", () => {
       pidAlive: () => {
         throw new Error("probe failed");
       },
+      probeDaemon: notRunningDaemonProbe(),
     });
 
-    const outcome = deleter.deleteEntry(ID_ONE);
+    const outcome = await deleter.deleteEntry(ID_ONE);
     expect(outcome.status).toBe("blocked");
     expect(plaintextIds()).toEqual([ID_ONE]);
     expect(storeRows()).toHaveLength(0);
   });
 
-  it("fails closed when the pidfile cannot be parsed", () => {
+  it("fails closed when the pidfile cannot be parsed", async () => {
     makeLoggedInHome();
     daemonConfig();
     writeFileSync(join(dataDir, "atuin-daemon.pid"), "garbage\n", "utf8");
     seedHistoryRows([historyRow({ id: ID_ONE })]);
-    const deleter = makeDeleter({ pidAlive: () => true });
+    const deleter = makeDeleter({
+      pidAlive: () => true,
+      probeDaemon: notRunningDaemonProbe(),
+    });
 
-    const outcome = deleter.deleteEntry(ID_ONE);
+    const outcome = await deleter.deleteEntry(ID_ONE);
     expect(outcome.status).toBe("blocked");
     expect(plaintextIds()).toEqual([ID_ONE]);
     expect(storeRows()).toHaveLength(0);
   });
 
-  it("deletes directly when the daemon is enabled but not running", () => {
+  it("deletes directly when IPC verifies no daemon and the pidfile is stale", async () => {
     makeLoggedInHome();
     daemonConfig();
     writePidfile(4242);
     seedHistoryRows([historyRow({ id: ID_ONE })]);
-    const deleter = makeDeleter({ pidAlive: () => false });
+    const deleter = makeDeleter({
+      pidAlive: () => false,
+      probeDaemon: notRunningDaemonProbe(),
+    });
 
-    expect(deleter.deleteEntry(ID_ONE)).toEqual({ status: "deleted" });
+    expect(await deleter.deleteEntry(ID_ONE)).toEqual({ status: "deleted" });
     expect(plaintextIds()).toEqual([]);
     expect(decodedStorePayloads()).toEqual([
       { kind: "delete", historyId: ID_ONE },
     ]);
   });
 
-  it("deletes directly when no pidfile exists", () => {
+  it("deletes directly when IPC verifies no daemon and no pidfile exists", async () => {
     makeLoggedInHome();
     daemonConfig();
     seedHistoryRows([historyRow({ id: ID_ONE })]);
-    const deleter = makeDeleter({ pidAlive: () => true });
+    const deleter = makeDeleter({
+      pidAlive: () => true,
+      probeDaemon: notRunningDaemonProbe(),
+    });
 
-    expect(deleter.deleteEntry(ID_ONE)).toEqual({ status: "deleted" });
+    expect(await deleter.deleteEntry(ID_ONE)).toEqual({ status: "deleted" });
     expect(plaintextIds()).toEqual([]);
   });
 
-  it("ignores a stray daemon process when [daemon] enabled is false", () => {
+  it("ignores a stray daemon process when [daemon] enabled is false", async () => {
     makeLoggedInHome();
     writePidfile(4242);
     seedHistoryRows([historyRow({ id: ID_ONE })]);
-    const deleter = makeDeleter({ pidAlive: () => true });
+    const probe = vi.fn(unreachableDaemonProbe());
+    const deleter = makeDeleter({ pidAlive: () => true, probeDaemon: probe });
 
-    expect(deleter.deleteEntry(ID_ONE)).toEqual({ status: "deleted" });
+    expect(await deleter.deleteEntry(ID_ONE)).toEqual({ status: "deleted" });
     expect(plaintextIds()).toEqual([]);
+    // The gate exits before probing: a disabled daemon never costs IPC.
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the pidfile heuristic when no probe is configured", async () => {
+    makeLoggedInHome();
+    daemonConfig();
+    writePidfile(4242);
+    seedHistoryRows([historyRow({ id: ID_ONE })]);
+    const deps = makeDeps({ pidAlive: () => true });
+    delete deps.probeDaemon;
+    const deleter = createHistoryDeleter({ deps });
+    deleters.push(deleter);
+
+    const outcome = await deleter.deleteEntry(ID_ONE);
+    expect(outcome.status).toBe("blocked");
+    expect(plaintextIds()).toEqual([ID_ONE]);
+    expect(storeRows()).toHaveLength(0);
   });
 });
 
@@ -464,7 +578,7 @@ describe("HistoryDeleter — crash-safe ordering", () => {
       },
     });
 
-    const outcome = deleter.deleteEntry(ID_ONE);
+    const outcome = await deleter.deleteEntry(ID_ONE);
     expect(outcome.status).toBe("tombstoned");
 
     // The tombstone is durable and authoritative even though the plaintext

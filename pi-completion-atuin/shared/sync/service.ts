@@ -27,6 +27,11 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { AtuinKey } from "../crypto/key";
 import {
+  createDaemonIpcProbe,
+  safeDaemonProbe,
+  type DaemonProbe,
+} from "../daemon/routing";
+import {
   createHistoryMaterializer,
   createPendingTrackingStore,
   PendingHistoryRecords,
@@ -131,6 +136,13 @@ export interface SyncServiceDeps {
   fetch?: SyncFetch;
   /** Lease filesystem/pid probes (tests). */
   leaseDeps?: Partial<SyncLeaseDeps>;
+  /**
+   * Daemon IPC probe for the post-sync index rebuild (issue #68). When
+   * provided, a verified daemon receives `search.Search/RebuildIndex`
+   * after downloads land; when absent a real probe is built from the
+   * service's env/fs view.
+   */
+  probeDaemon?: DaemonProbe;
   log?: SyncLog;
 }
 
@@ -180,6 +192,15 @@ export function createSyncService(deps: SyncServiceDeps): SyncService {
     openDatabase: deps.openDatabase,
   };
   const leaseDeps: SyncLeaseDeps = createNodeSyncLeaseDeps(deps.leaseDeps);
+  const probeDaemon =
+    deps.probeDaemon ??
+    createDaemonIpcProbe({
+      env: deps.env,
+      homeDir: deps.homeDir,
+      cwd: deps.cwd,
+      exists: deps.exists,
+      readText: deps.readText,
+    });
 
   /** In-process guard: one sync at a time per service instance. */
   let active = false;
@@ -193,6 +214,33 @@ export function createSyncService(deps: SyncServiceDeps): SyncService {
 
   function materializeLog(message: string): void {
     log("warn", message);
+  }
+
+  /**
+   * Ask a verified daemon to rebuild its search index after downloads
+   * landed (issue #68). Mirrors upstream `daemon::rebuild_search_index`:
+   * the RPC runs against the daemon's own history store, and every
+   * failure — unverifiable daemon, RPC error — is a warning only because
+   * the sync itself already succeeded (upstream's rebuild wait is
+   * non-fatal too).
+   */
+  async function requestDaemonIndexRebuild(): Promise<void> {
+    const probe = await safeDaemonProbe(probeDaemon);
+    if (probe.kind !== "verified") {
+      log(
+        "debug",
+        `daemon index rebuild skipped (${probe.kind}: ${probe.detail})`,
+      );
+      return;
+    }
+    try {
+      await probe.session.rebuildIndex();
+      log("info", "requested daemon search index rebuild after sync");
+    } catch (error) {
+      log("warn", `daemon index rebuild failed: ${errorMessage(error)}`);
+    } finally {
+      probe.session.close();
+    }
   }
 
   /**
@@ -502,6 +550,14 @@ export function createSyncService(deps: SyncServiceDeps): SyncService {
       materialized += reconciled.applied;
     } catch (error) {
       log("warn", `post-sync materialization failed: ${errorMessage(error)}`);
+    }
+
+    // Upstream `build()` rebuilds the daemon search index once downloaded
+    // records land; route the same `RebuildIndex` RPC through a verified
+    // daemon (issue #68). Skipped entirely when the daemon is disabled or
+    // nothing downloaded — and never fatal to the sync.
+    if (ctx.config.daemonEnabled && result.downloaded.length > 0) {
+      await requestDaemonIndexRebuild();
     }
 
     saveSyncTime(ctx.meta, new Date(deps.nowMs()));

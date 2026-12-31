@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AtuinKey } from "../crypto/key";
 import { openReadOnlySqlite, makeSqliteDb } from "../../test/sqlite-fixtures";
 import { baseSnapshot } from "../../test/snapshot-fixture";
+import { verifiedDaemonProbe } from "../../test/fake-daemon";
 import { createNodeMetaDeps, openMetaStore } from "../state/meta";
 import type { AtuinStateSnapshot } from "../state/types";
 import type { AtuinLogoutDeps } from "./logout";
@@ -40,6 +41,8 @@ interface WorldOptions {
   authState?: AtuinStateSnapshot["auth"]["state"];
   daemonEnabled?: boolean;
   daemonState?: AtuinStateSnapshot["daemon"]["state"];
+  /** Verified-IPC probe for the daemon coexistence guard (issue #68). */
+  probeDaemon?: AtuinLogoutDeps["probeDaemon"];
   env?: Record<string, string | undefined>;
   /** Write a real history.db with the pinned schema + rows. */
   historyRows?: number;
@@ -113,6 +116,9 @@ function makeWorld(opts: WorldOptions = {}) {
     },
     notify: (message, level) => notifications.push({ message, level }),
     inspectState: snapshot,
+    ...(opts.probeDaemon !== undefined
+      ? { probeDaemon: opts.probeDaemon }
+      : {}),
   };
 
   return {
@@ -300,6 +306,30 @@ describe("runAtuinLogout", () => {
     await expect(runAtuinLogout(w.deps)).rejects.toMatchObject({
       code: "account.daemon-active",
     });
+
+    // Nothing was deleted.
+    expect(metaKeys(w.paths.metaPath)["session"]).toBe("sess-1");
+    expect(existsSync(w.paths.keyPath)).toBe(true);
+    expect(historyCount(w.paths.historyPath)).toBe(1);
+  });
+
+  it("fails closed when verified IPC finds a daemon the heuristic missed", async () => {
+    const { probe, session } = verifiedDaemonProbe();
+    const w = makeWorld({
+      authState: "legacy",
+      daemonEnabled: true,
+      daemonState: "not-running",
+      probeDaemon: probe,
+      historyRows: 1,
+    });
+    seedMeta(w.paths.metaPath);
+    writeFileSync(w.paths.keyPath, KEY_A.encode());
+    seedHistory(w.paths.historyPath, 1);
+
+    await expect(runAtuinLogout(w.deps)).rejects.toMatchObject({
+      code: "account.daemon-active",
+    });
+    expect(session.close).toHaveBeenCalled();
 
     // Nothing was deleted.
     expect(metaKeys(w.paths.metaPath)["session"]).toBe("sess-1");

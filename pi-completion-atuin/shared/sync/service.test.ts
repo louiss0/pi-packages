@@ -8,7 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AtuinKey } from "../crypto/key";
 import {
@@ -26,6 +26,10 @@ import {
   manifestBody,
   type BlobRecordFields,
 } from "../../test/packfile-fixtures";
+import {
+  unreachableDaemonProbe,
+  verifiedDaemonProbe,
+} from "../../test/fake-daemon";
 import {
   createNodeHistoryWriterDeps,
   openHistoryWriteStore,
@@ -432,6 +436,120 @@ describe("SyncService — tombstones end to end", () => {
     expect(result.downloaded).toBe(1);
     expect(result.materialized).toBe(1);
     expect(plaintextCount()).toBe(0);
+    service.close();
+  });
+});
+
+describe("SyncService — daemon index rebuild", () => {
+  const ATUIN_HOME_DIR = () => join(dir, "atuin-home");
+
+  /** `[daemon] enabled = true` in the config.toml ATUIN_HOME resolves. */
+  function enableDaemonConfig(): void {
+    const home = ATUIN_HOME_DIR();
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, "config.toml"), "[daemon]\nenabled = true\n");
+  }
+
+  function daemonDeps(
+    server: FakeServer,
+    probeDaemon: NonNullable<SyncServiceDeps["probeDaemon"]>,
+  ): SyncServiceDeps {
+    return {
+      ...serviceDeps(server, { ATUIN_HOME: ATUIN_HOME_DIR() }),
+      probeDaemon,
+    };
+  }
+
+  it("requests RebuildIndex on a verified daemon after downloads land", async () => {
+    enableDaemonConfig();
+    const server = fakeServer({
+      status: { [REMOTE_HOST]: { history: 0 } },
+      records: [remoteDeleteRecord()],
+    });
+    seedPlaintextRow();
+    const { probe, session } = verifiedDaemonProbe();
+    const service = createSyncService(daemonDeps(server, probe));
+
+    const result = await service.manualSync();
+    expect(result.status, JSON.stringify(result)).toBe("synced");
+    expect(result.downloaded).toBe(1);
+    expect(session.rebuildIndex).toHaveBeenCalledTimes(1);
+    expect(session.close).toHaveBeenCalledTimes(1);
+    service.close();
+  });
+
+  it("skips the rebuild when nothing downloaded", async () => {
+    enableDaemonConfig();
+    const server = fakeServer({});
+    const { probe, session } = verifiedDaemonProbe();
+    const service = createSyncService(daemonDeps(server, probe));
+
+    const result = await service.manualSync();
+    expect(result.status, JSON.stringify(result)).toBe("synced");
+    expect(result.downloaded).toBe(0);
+    expect(session.rebuildIndex).not.toHaveBeenCalled();
+    service.close();
+  });
+
+  it("skips the rebuild entirely when [daemon] enabled is false", async () => {
+    const server = fakeServer({
+      status: { [REMOTE_HOST]: { history: 0 } },
+      records: [remoteDeleteRecord()],
+    });
+    seedPlaintextRow();
+    const { probe, session } = verifiedDaemonProbe();
+    const service = createSyncService({
+      ...serviceDeps(server),
+      probeDaemon: probe,
+    });
+
+    const result = await service.manualSync();
+    expect(result.status, JSON.stringify(result)).toBe("synced");
+    expect(result.downloaded).toBe(1);
+    expect(session.rebuildIndex).not.toHaveBeenCalled();
+    service.close();
+  });
+
+  it("treats an unverifiable daemon as a skip, never a sync failure", async () => {
+    enableDaemonConfig();
+    const server = fakeServer({
+      status: { [REMOTE_HOST]: { history: 0 } },
+      records: [remoteDeleteRecord()],
+    });
+    seedPlaintextRow();
+    const service = createSyncService(
+      daemonDeps(server, unreachableDaemonProbe()),
+    );
+
+    const result = await service.manualSync();
+    expect(result.status, JSON.stringify(result)).toBe("synced");
+    expect(result.downloaded).toBe(1);
+    service.close();
+  });
+
+  it("treats a RebuildIndex RPC error as a warning, never a sync failure", async () => {
+    enableDaemonConfig();
+    const server = fakeServer({
+      status: { [REMOTE_HOST]: { history: 0 } },
+      records: [remoteDeleteRecord()],
+    });
+    seedPlaintextRow();
+    const { probe, session } = verifiedDaemonProbe({
+      rebuildIndex: vi.fn(async () => {
+        throw new Error("rebuild timed out");
+      }),
+    });
+    const logs: string[] = [];
+    const service = createSyncService({
+      ...daemonDeps(server, probe),
+      log: (_level, message) => logs.push(message),
+    });
+
+    const result = await service.manualSync();
+    expect(result.status, JSON.stringify(result)).toBe("synced");
+    expect(result.downloaded).toBe(1);
+    expect(logs.some((m) => m.includes("rebuild timed out"))).toBe(true);
+    expect(session.close).toHaveBeenCalledTimes(1);
     service.close();
   });
 });

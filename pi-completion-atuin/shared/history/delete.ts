@@ -6,12 +6,14 @@
  *
  *   1. storage gates resolve eagerly at creation (config, meta.db session,
  *      key file) exactly like `createHistoryRecorder`;
- *   2. per call, the daemon-coexistence gate runs BEFORE any mutation: when
- *      `[daemon] enabled` is true and the pidfile verifies a live daemon,
- *      upstream `delete_history_entries` would route the delete through
- *      daemon IPC — a channel this package does not implement (ticket #68)
- *      — so the call fails closed with a visible `blocked` outcome instead
- *      of racing the daemon's own store writes;
+ *   2. per call, the daemon-coexistence gate runs BEFORE any mutation
+ *      (issue #68): when `[daemon] enabled` is set and daemon IPC verifies
+ *      a pinned daemon, the delete routes through `DeleteHistory` exactly
+ *      like upstream `delete_history_entries`; when the daemon cannot be
+ *      verified (or the pidfile reports a live pid IPC cannot confirm) the
+ *      call fails closed with a visible `blocked` outcome and explicit
+ *      `atuin` CLI instructions instead of racing the daemon's own store
+ *      writes;
  *   3. an encrypted `HistoryRecord::Delete` tombstone is appended to
  *      `records.db` FIRST (authoritative; tracked in the pending
  *      worklist), then the plaintext `history.db` row is removed SECOND.
@@ -44,6 +46,13 @@ import {
 import { EXTENSION_NAME } from "../state/types";
 import { uuidHyphenated } from "../uuid";
 import { openRecordsStore, type RecordsStore } from "../records/store";
+import {
+  createDaemonIpcProbe,
+  daemonBlockedInstructions,
+  safeDaemonProbe,
+  type DaemonProbe,
+  type DaemonRoute,
+} from "../daemon/routing";
 import { defaultPidAlive } from "../sync/lease";
 import {
   createPendingTrackingStore,
@@ -69,6 +78,12 @@ export type HistoryDeletePidAlive = (pid: number) => boolean;
 
 export interface HistoryDeleteDeps extends HistoryRecorderDeps {
   pidAlive: HistoryDeletePidAlive;
+  /**
+   * Daemon IPC probe for the coexistence gate (issue #68). When provided,
+   * a verified daemon session routes the delete through `DeleteHistory`;
+   * when absent the gate falls back to the pidfile-liveness heuristic.
+   */
+  probeDaemon?: DaemonProbe;
 }
 
 /**
@@ -80,10 +95,12 @@ export interface HistoryDeleteDeps extends HistoryRecorderDeps {
  *   materialization pass converges the row away.
  * - `unavailable` — the deleter is disabled (not logged in, unreadable
  *   key/stores); nothing was attempted.
- * - `blocked` — a verified-running (or unverifiable) daemon owns the
- *   mutation path until ticket #68 lands; nothing was attempted.
+ * - `blocked` — the daemon is enabled but its state could not be verified
+ *   (or a live pid survived a `not-running` probe); nothing was attempted
+ *   and the detail carries `atuin` CLI instructions.
  * - `failed` — the call errored before the tombstone committed (bad id,
- *   store/crypto failure); nothing durable was written.
+ *   store/crypto failure, or a daemon `DeleteHistory` RPC error); nothing
+ *   durable was written locally.
  */
 export type HistoryDeleteOutcome =
   | { status: "deleted" }
@@ -100,10 +117,11 @@ export interface HistoryDeleter {
   readonly detail?: string;
   /**
    * Delete the execution row with this history id (simple or hyphenated
-   * UUID). Synchronous and cheap — all stores are opened lazily on the
-   * first call.
+   * UUID). Async because the daemon-coexistence gate may probe IPC and a
+   * verified daemon takes the delete over `DeleteHistory` (issue #68);
+   * stores are otherwise opened lazily on the first call.
    */
-  deleteEntry(historyId: string): HistoryDeleteOutcome;
+  deleteEntry(historyId: string): Promise<HistoryDeleteOutcome>;
   /** Release meta/record/history-store handles; safe to call repeatedly. */
   close(): void;
 }
@@ -255,13 +273,13 @@ export function createHistoryDeleter(
   };
 
   /**
-   * The daemon gate. Upstream `delete_history_entries` routes through
-   * daemon IPC whenever `daemon.enabled` is set; we have no IPC channel, so
-   * a daemon we cannot prove absent blocks the direct-sqlite mutation.
-   * Returns the block reason, or `undefined` when a direct delete is safe.
+   * Pidfile-liveness half of the daemon gate. Used both when no IPC probe
+   * is configured and to break the tie after a `not-running` probe: a live
+   * pid means *something* is there that IPC could not confirm, which stays
+   * fail-closed. Returns the block reason, or `undefined` when the pidfile
+   * proves no daemon is running.
    */
-  function daemonBlockReason(): string | undefined {
-    if (!resolved.daemonEnabled) return undefined;
+  function pidfileBlockReason(): string | undefined {
     const pidfilePath = resolved.daemonPidfilePath;
     if (!deps.exists(pidfilePath)) {
       // No pidfile: nothing verifiably running (upstream inspect calls this
@@ -284,10 +302,48 @@ export function createHistoryDeleter(
     }
     if (!alive) return undefined;
     return (
-      `Atuin daemon (pid ${info.pid}) is running and [daemon] enabled ` +
-      "routes deletes through daemon IPC, which is not supported yet " +
-      "(see ticket #68) — delete via `atuin history delete` or disable the daemon"
+      `Atuin daemon (pid ${info.pid}) is running but did not answer daemon IPC ` +
+      daemonBlockedInstructions("atuin history delete")
     );
+  }
+
+  /**
+   * Resolve how this delete must reach the history store (issue #68).
+   * Upstream `delete_history_entries` routes through daemon IPC whenever
+   * `[daemon] enabled` is set; with a verified session we do the same via
+   * `DeleteHistory`, and when the daemon cannot be verified we fail closed
+   * rather than race the daemon's own store writes.
+   */
+  async function resolveDaemonRoute(): Promise<DaemonRoute> {
+    if (!resolved.daemonEnabled) return { kind: "direct" };
+    if (deps.probeDaemon === undefined) {
+      const reason = pidfileBlockReason();
+      return reason === undefined
+        ? { kind: "direct" }
+        : { kind: "blocked", detail: reason };
+    }
+    const probe = await safeDaemonProbe(deps.probeDaemon);
+    switch (probe.kind) {
+      case "verified":
+        return { kind: "daemon", session: probe.session };
+      case "not-running": {
+        // IPC found nothing listening; a live pidfile pid can still be a
+        // daemon that lost its socket, so the pidfile tiebreak stays
+        // fail-closed.
+        const reason = pidfileBlockReason();
+        return reason === undefined
+          ? { kind: "direct" }
+          : { kind: "blocked", detail: reason };
+      }
+      default:
+        return {
+          kind: "blocked",
+          detail:
+            `daemon is enabled but its state could not be verified ` +
+            `(${probe.kind}: ${probe.detail}); ` +
+            daemonBlockedInstructions("atuin history delete"),
+        };
+    }
   }
 
   function ensureRecordsStore(): RecordsStore {
@@ -393,7 +449,7 @@ export function createHistoryDeleter(
     );
   }
 
-  function deleteEntry(historyId: string): HistoryDeleteOutcome {
+  async function deleteEntry(historyId: string): Promise<HistoryDeleteOutcome> {
     if (closed) {
       return { status: "failed", detail: "history deleter is closed" };
     }
@@ -404,9 +460,26 @@ export function createHistoryDeleter(
         detail: `not a valid history id: ${JSON.stringify(historyId.slice(0, 64))}`,
       };
     }
-    const daemonBlock = daemonBlockReason();
-    if (daemonBlock !== undefined) {
-      return { status: "blocked", detail: daemonBlock };
+
+    // Daemon routing (issue #68): a verified daemon owns the mutation and
+    // takes it over `DeleteHistory`; unverifiable daemon state fails closed
+    // before any local store is touched.
+    const route = await resolveDaemonRoute();
+    if (route.kind === "blocked") {
+      return { status: "blocked", detail: route.detail };
+    }
+    if (route.kind === "daemon") {
+      try {
+        await route.session.deleteHistory([parsed]);
+        return { status: "deleted" };
+      } catch (error) {
+        return {
+          status: "failed",
+          detail: `daemon history delete failed: ${errorMessage(error)}`,
+        };
+      } finally {
+        route.session.close();
+      }
     }
 
     const simpleId = uuidSimple(parsed);
@@ -471,7 +544,7 @@ function makeDisabled(detail: string): HistoryDeleter {
   return {
     status: "disabled",
     detail,
-    deleteEntry: (historyId) => ({
+    deleteEntry: async (historyId) => ({
       status: "unavailable",
       detail: `history deletion unavailable — ${detail} (id ${JSON.stringify(historyId.slice(0, 64))})`,
     }),
@@ -486,14 +559,24 @@ function makeDisabled(detail: string): HistoryDeleter {
 /**
  * Real host dependencies for `createHistoryDeleter`. Every recorder dep is
  * reused (same env/home/cwd probes, backup, envelope defaults) plus the
- * pid-liveness probe the daemon gate needs.
+ * pid-liveness probe and — unless overridden — the daemon IPC probe the
+ * coexistence gate routes verified deletes through (issue #68).
  */
 export function createNodeHistoryDeleteDeps(
   overrides: Partial<HistoryDeleteDeps> = {},
 ): HistoryDeleteDeps {
-  return {
+  const deps: HistoryDeleteDeps = {
     ...createNodeHistoryRecorderDeps(),
     pidAlive: defaultPidAlive,
     ...overrides,
   };
+  deps.probeDaemon ??= createDaemonIpcProbe({
+    env: deps.env,
+    homeDir: deps.homeDir,
+    cwd: deps.cwd,
+    exists: deps.exists,
+    readText: deps.readText,
+    pidAlive: deps.pidAlive,
+  });
+  return deps;
 }
