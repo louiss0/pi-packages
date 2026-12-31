@@ -1,0 +1,27 @@
+{
+  "provenance": {
+    "source": "atuinsh/atuin crates/atuin-common/src/encryption/paseto_v4.rs",
+    "ref": "v18.30.0",
+    "tests": [
+      "key_encodes_to_canonical_form",
+      "decodes_supported_key_encoding"
+    ],
+    "note": "Every historically emitted key-file encoding must still decode. 'legacy-bin8' is the pre-canonical msgpack bin8 form; 'canonical-array16' is the current msgpack array16 form; 'raw32' is a bare 32-byte key."
+  },
+  "key": {
+    "encoding": "byte-array",
+    "bytes": [
+      27, 91, 42, 91, 210, 107, 9, 216, 170, 190, 242, 62, 6, 84, 69, 148, 148,
+      53, 251, 117, 226, 167, 173, 52, 82, 34, 138, 110, 169, 124, 92, 229
+    ]
+  },
+  "encodings": {
+    "canonical-array16": "3AAgG1sqW8zSawnM2MyqzL7M8j4GVEXMlMyUNcz7dczizKfMrTRSIsyKbsypfFzM5Q==",
+    "legacy-bin8": "xCAbWypb0msJ2Kq+8j4GVEWUlDX7deKnrTRSIopuqXxc5Q==",
+    "raw32": "G1sqW9JrCdiqvvI+BlRFlJQ1+3Xip600UiKKbql8XOU="
+  },
+  "mnemonic": {
+    "note": "BIP39 English mnemonic of the same 32-byte key (24 words). Verified against tiny-bip39 semantics upstream; regenerate only if the wordlist pin changes.",
+    "phrase": "brave sun notice pill rack unable priority tattoo dignity crawl badge circle drive world stuff female pudding penalty master below tunnel sail inform raise"
+  }
+}

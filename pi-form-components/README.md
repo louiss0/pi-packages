@@ -28,6 +28,7 @@ import {
   createExternalEditorFactory,
   Form,
   LabelledInput,
+  MaskedInput,
   MultiSelect,
   Picker,
   validateType,
@@ -114,6 +115,35 @@ Example:
 const packageName = new LabelledInput("packageName", theme);
 packageName.setFocused(true);
 packageName.setError(["Name must be lowercase"]);
+```
+
+### MaskedInput
+
+`MaskedInput` collects secrets such as API keys, tokens, or passwords. It edits exactly like `LabelledInput`—same cursor movement, deletion, undo, and paste behavior—but the rendered line only ever shows one mask character per entered grapheme, so the secret is never echoed while typing. The `value` getter still returns the real text for validation and submission.
+
+The real value is only rendered when the consumer explicitly calls `setRevealed(true)` (or passes `revealed: true` in options), which supports flows that require a deliberate reveal step. `maskCharacter` customizes the mask glyph (default: `•`).
+
+Arguments:
+
+- `string:name` becomes both the rendered label and the submitted object key
+- `FormTheme:theme` colors the active label prefix and validation output
+- `string:initialValue` pre-populates the input (optional, default: `""`)
+- `object:options` configures masking (optional)
+  - `string:maskCharacter` sets the per-character mask glyph (default: `"•"`)
+  - `boolean:revealed` renders the real value instead of mask characters (default: `false`)
+
+Illustration:
+
+```text
+› apiToken
+••••••••
+```
+
+Example:
+
+```ts
+const apiToken = new MaskedInput("apiToken", theme);
+apiToken.setRevealed(false); // stays masked unless explicitly revealed
 ```
 
 ### ConfirmationBox
@@ -212,6 +242,8 @@ const toppings = new MultiSelect(
 
 To avoid rendering a large list up front, `Picker` loads items in a lazy window. The initial view shows `itemLimit` items. As the user scrolls toward the bottom, the window expands by `lazyLoadStep` until the full set is visible. Typing a filter bypasses the lazy window and searches all items immediately.
 
+Filtering, row rendering, and input handling are injectable without changing the defaults. `matchItems` replaces the built-in substring smart-case matcher (see `matchesPickerFilter`) with a custom filter-and-order function over the full item list. `describeItem` maps each visible item to a custom row `label`/`description` for richer rows. `handleAction` gets first chance at every raw input event and can consume keys—such as a delete chord—before the built-in filter and navigation run. `removeItem(value)` deletes a single row in place, which pairs with action handlers that mutate the list.
+
 Arguments:
 
 - `string:name` becomes the picker field identity and label
@@ -221,6 +253,9 @@ Arguments:
   - `string:title` renders the picker heading (defaults to `name`)
   - `string:helpText` overrides the footer guidance line
   - `number:lazyLoadStep` controls how many items load when the window expands (default: `itemLimit`)
+  - `function:matchItems` filters and orders items for a non-empty query (default: substring smart-case matching)
+  - `function:describeItem` maps a visible item to its row label and description
+  - `function:handleAction` intercepts raw input before built-in handling; return `true` when consumed
   - `object:styles` customizes title, border, help text, and per-role item colors
 - `PickerTheme:theme` applies Pi theme colors
 - `FormTui:tui` requests rerenders after filtering and selection changes

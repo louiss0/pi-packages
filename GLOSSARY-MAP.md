@@ -15,6 +15,14 @@ and Pi-free shared implementation. Consult its
 [decision records](pi-completion-carapace/docs/adr/) before changing
 completion, history-adapter, or execution contracts.
 
+### Atuin completion — `pi-completion-atuin`
+
+Read the [Atuin completion glossary](pi-completion-atuin/GLOSSARY.md)
+for the package's vocabulary: extension entrypoint, Pi-facing composition,
+Pi-free shared implementation, Atuin backend, and pinned compatibility
+boundary. Consult its [decision records](pi-completion-atuin/docs/adr/)
+before changing entrypoint, shared-boundary, or backend-selection contracts.
+
 ### Agent-resource authoring — `pi-agent-resource`
 
 Read the [Agent Resources glossary](pi-agent-resource/GLOSSARY.md)

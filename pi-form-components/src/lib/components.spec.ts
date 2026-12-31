@@ -13,6 +13,7 @@ import { vi } from "vitest";
 import {
   createExternalEditorFactory,
   itemChoiceStyle,
+  matchesPickerFilter,
   MultiSelect,
   Picker,
 } from "./components";
@@ -1120,5 +1121,401 @@ describe("Picker", () => {
 
     expect(output).toContain("git Push origin main");
     expect(output).not.toContain("git push origin main");
+  });
+
+  it("removes items by value and reports whether anything was removed", () => {
+    const picker = new Picker(
+      "commands",
+      {
+        title: "Commands",
+        items: ["one", "two", "three"],
+        itemLimit: 5,
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    expect(picker.removeItem("two")).toBe(true);
+    expect(picker.removeItem("missing")).toBe(false);
+
+    const output = picker.render(120).join("\n");
+    expect(output).not.toContain("two");
+    expect(output).toContain("one");
+    expect(output).toContain("three");
+  });
+
+  it("uses an injected matcher to filter and order items", () => {
+    const matchItems = vi.fn((items: ReadonlyArray<string>, query: string) =>
+      items.filter((item) => item.includes(query)).reverse(),
+    );
+    const picker = new Picker(
+      "commands",
+      {
+        title: "Commands",
+        items: ["cmd-one", "cmd-two", "other"],
+        itemLimit: 5,
+        matchItems,
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    for (const character of "cmd") {
+      picker.handleInput(character);
+    }
+
+    expect(matchItems).toHaveBeenCalledWith(
+      ["cmd-one", "cmd-two", "other"],
+      "cmd",
+    );
+
+    const output = picker.render(120).join("\n");
+    expect(output.indexOf("cmd-two")).toBeLessThan(output.indexOf("cmd-one"));
+    expect(output).not.toContain("other");
+  });
+
+  it("does not consult the injected matcher until a filter is typed", () => {
+    const matchItems = vi.fn(() => [] as string[]);
+    const picker = new Picker(
+      "commands",
+      {
+        title: "Commands",
+        items: createItems(10),
+        itemLimit: 5,
+        matchItems,
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    picker.render(120);
+    expect(matchItems).not.toHaveBeenCalled();
+    expect(picker.render(120).join("\n")).toContain("cmd-01");
+  });
+
+  it("renders custom row labels and descriptions", () => {
+    const picker = new Picker(
+      "history",
+      {
+        title: "History",
+        items: ["git status", "git push"],
+        itemLimit: 5,
+        describeItem: (item, index) => ({
+          label: `L:${item}`,
+          description: `seen ${index + 1}`,
+        }),
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    const output = picker.render(120).join("\n");
+
+    expect(output).toContain("L:git status");
+    expect(output).toContain("seen 1");
+    expect(output).toContain("L:git push");
+    expect(output).toContain("seen 2");
+  });
+
+  it("falls back to the item text and position for partial descriptions", () => {
+    const picker = new Picker(
+      "history",
+      {
+        title: "History",
+        items: ["git status", "git push"],
+        itemLimit: 5,
+        describeItem: () => ({}),
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    const output = picker.render(120).join("\n");
+
+    expect(output).toContain("git status");
+    expect(output).toContain("git push");
+  });
+
+  it("lets consumers intercept input before built-in handling", () => {
+    const action = vi.fn(() => true);
+    const picker = new Picker(
+      "commands",
+      {
+        title: "Commands",
+        items: ["alpha", "beta"],
+        itemLimit: 5,
+        handleAction: action,
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    picker.handleInput("x");
+
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(action.mock.calls[0]?.[0]).toBe("x");
+    expect(action.mock.calls[0]?.[1]).toBe(picker);
+
+    const output = picker.render(120).join("\n");
+    expect(output).not.toContain("Filter: x");
+    expect(output).toContain("alpha");
+    expect(output).toContain("beta");
+  });
+
+  it("falls through to default handling when the action declines input", () => {
+    const picker = new Picker(
+      "commands",
+      {
+        title: "Commands",
+        items: ["alpha", "beta"],
+        itemLimit: 5,
+        handleAction: () => false,
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    for (const character of "alph") {
+      picker.handleInput(character);
+    }
+
+    const output = picker.render(120).join("\n");
+    expect(output).toContain("Filter: alph");
+    expect(output).toContain("alpha");
+    expect(output).not.toContain("beta");
+  });
+
+  it("applies async matcher results once they resolve", async () => {
+    const matchItems = vi.fn(
+      (items: ReadonlyArray<string>, query: string) =>
+        new Promise<Array<string>>((resolve) => {
+          setTimeout(
+            () => resolve(items.filter((item) => item.includes(query))),
+            0,
+          );
+        }),
+    );
+    const picker = new Picker(
+      "commands",
+      {
+        title: "Commands",
+        items: ["alpha", "beta", "alpine"],
+        itemLimit: 5,
+        matchItems,
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    for (const character of "alp") {
+      picker.handleInput(character);
+    }
+
+    // Pending: the filter is registered but rows are not resolved yet.
+    expect(picker.render(120).join("\n")).toContain("Filter: alp");
+
+    await vi.waitFor(() => {
+      const output = picker.render(120).join("\n");
+      expect(output).toContain("alpha");
+      expect(output).toContain("alpine");
+      expect(output).not.toContain("beta");
+    });
+    expect(matchItems).toHaveBeenCalledWith(["alpha", "beta", "alpine"], "alp");
+  });
+
+  it("keeps previous async matches visible while a new search is pending", async () => {
+    const resolvers: Array<(items: string[]) => void> = [];
+    const matchItems = vi.fn(
+      () =>
+        new Promise<Array<string>>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const picker = new Picker(
+      "commands",
+      {
+        title: "Commands",
+        items: ["alpha", "alpine", "beta", "gamma"],
+        itemLimit: 5,
+        matchItems,
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    picker.handleInput("a");
+    resolvers[0]!(["alpha"]);
+    await vi.waitFor(() => {
+      expect(picker.render(120).join("\n")).toContain("alpha");
+    });
+
+    picker.handleInput("l");
+    // Still showing the previous result set until the new query resolves.
+    expect(picker.render(120).join("\n")).toContain("alpha");
+    expect(picker.render(120).join("\n")).not.toContain("beta");
+
+    resolvers[1]!(["alpine"]);
+    await vi.waitFor(() => {
+      const output = picker.render(120).join("\n");
+      expect(output).toContain("Filter: al");
+      expect(output).toContain("alpine");
+      expect(output).not.toContain("alpha");
+    });
+  });
+
+  it("ignores stale async matcher results from superseded queries", async () => {
+    const resolvers: Array<(items: string[]) => void> = [];
+    const matchItems = vi.fn(
+      () =>
+        new Promise<Array<string>>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const picker = new Picker(
+      "commands",
+      {
+        title: "Commands",
+        items: ["alpha", "beta", "alpine"],
+        itemLimit: 5,
+        matchItems,
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    picker.handleInput("a");
+    picker.handleInput("l");
+    picker.handleInput("p");
+
+    // Resolve the newest query first, then the stale ones out of order.
+    resolvers[2]!(["alpine"]);
+    resolvers[0]!(["alpha"]);
+    resolvers[1]!(["beta"]);
+
+    await vi.waitFor(() => {
+      const output = picker.render(120).join("\n");
+      expect(output).toContain("Filter: alp");
+      expect(output).toContain("alpine");
+    });
+    // Give stale resolutions a chance to (wrongly) apply.
+    await new Promise((resolve) => setImmediate(resolve));
+    const output = picker.render(120).join("\n");
+    expect(output).toContain("alpine");
+    expect(output).not.toContain("beta");
+    expect(output).not.toContain("alpha");
+  });
+
+  it("treats a rejected async matcher as an empty result set", async () => {
+    const matchItems = vi.fn(
+      () => Promise.reject(new Error("search failed")) as Promise<string[]>,
+    );
+    const picker = new Picker(
+      "commands",
+      {
+        title: "Commands",
+        items: ["alpha", "beta"],
+        itemLimit: 5,
+        matchItems,
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    picker.handleInput("a");
+    await vi.waitFor(() => {
+      expect(picker.render(120).join("\n")).toContain("No matching commands");
+    });
+  });
+
+  it("re-runs the matcher when items are removed under an active filter", async () => {
+    const matchItems = vi.fn((items: ReadonlyArray<string>, query: string) =>
+      Promise.resolve(items.filter((item) => item.includes(query))),
+    );
+    const picker = new Picker(
+      "commands",
+      {
+        title: "Commands",
+        items: ["alpha", "alpine", "beta"],
+        itemLimit: 5,
+        matchItems,
+      },
+      createTheme(),
+      createTui(),
+      done,
+    );
+
+    picker.handleInput("alp");
+    await vi.waitFor(() => {
+      expect(picker.render(120).join("\n")).toContain("alpine");
+    });
+
+    picker.removeItem("alpine");
+    await vi.waitFor(() => {
+      const output = picker.render(120).join("\n");
+      expect(output).toContain("alpha");
+      expect(output).not.toContain("alpine");
+    });
+  });
+
+  it("supports action-driven row removal such as a delete chord", () => {
+    let armed = false;
+    const chordDone = vi.fn();
+    const picker = new Picker<string>(
+      "history",
+      {
+        title: "History",
+        items: ["one", "two", "three"],
+        itemLimit: 5,
+        handleAction(data, target) {
+          if (data === Key.ctrl("a")) {
+            armed = true;
+            return true;
+          }
+          if (armed && data === "d") {
+            armed = false;
+            target.removeItem(target.value as string);
+            return true;
+          }
+          return false;
+        },
+      },
+      createTheme(),
+      createTui(),
+      chordDone,
+    );
+
+    picker.handleInput(Key.ctrl("a"));
+    picker.handleInput("d");
+
+    const output = picker.render(120).join("\n");
+    expect(output).not.toContain("one");
+    expect(output).toContain("two");
+    expect(output).toContain("three");
+    expect(chordDone).not.toHaveBeenCalled();
+  });
+});
+
+describe("matchesPickerFilter", () => {
+  it("matches lowercase filters case-insensitively anywhere in the item", () => {
+    expect(matchesPickerFilter("Git Push Origin", "push")).toBe(true);
+    expect(matchesPickerFilter("git status", "STATUS")).toBe(false);
+    expect(matchesPickerFilter("plain", "xyz")).toBe(false);
+  });
+
+  it("matches filters containing uppercase characters case-sensitively", () => {
+    expect(matchesPickerFilter("git Push origin", "Push")).toBe(true);
+    expect(matchesPickerFilter("git push origin", "Push")).toBe(false);
+    expect(matchesPickerFilter("Git Push", "Git")).toBe(true);
   });
 });

@@ -8,17 +8,21 @@ import {
 import {
   type Component,
   Container,
+  CURSOR_MARKER,
   type Focusable,
   Input,
   Key,
   KeybindingsManager,
   matchesKey,
+  renderFakeCursor,
   type SelectItem,
   SelectList,
+  sliceByColumn,
   Spacer,
   Text,
   type TUI,
   truncateToWidth,
+  visibleWidth,
 } from "@earendil-works/pi-tui";
 
 export interface FormComponent extends Component {
@@ -448,13 +452,44 @@ export interface FormTui {
   requestRender(): void;
 }
 
-type PickerOptions<T extends string> = {
+export interface PickerItemDisplay {
+  label?: string;
+  description?: string;
+}
+
+export type PickerOptions<T extends string> = {
   items: Array<T>;
   initialValue?: T;
   itemLimit: number;
   title?: string;
   helpText?: string;
   lazyLoadStep?: number;
+  /**
+   * Filters and orders the full item list for a non-empty query. Must
+   * return a subset of `items` in display order. Defaults to
+   * `matchesPickerFilter` substring smart-case matching.
+   *
+   * May return a promise for asynchronous matchers (e.g. chunked fuzzy
+   * search over a large corpus). While a promise is pending the picker
+   * keeps showing the previous match set; when it resolves, results from
+   * superseded queries are discarded. A rejected promise renders as an
+   * empty result set.
+   */
+  matchItems?: (
+    items: ReadonlyArray<T>,
+    query: string,
+  ) => Array<T> | Promise<Array<T>>;
+  /**
+   * Maps a visible item to its row label and description. `index` is the
+   * position within the visible items. Defaults to the item text with a
+   * positional description.
+   */
+  describeItem?: (item: T, index: number) => PickerItemDisplay;
+  /**
+   * First chance to consume raw input before built-in filter, navigation,
+   * and selection handling. Return true when the input was handled.
+   */
+  handleAction?: (data: string, picker: Picker<T>) => boolean;
   styles?: {
     title?: PickerText;
     helpText?: PickerText;
@@ -470,12 +505,19 @@ type PickerOptions<T extends string> = {
   };
 };
 
-function matchesPickerFilter(item: string, filter: string): boolean {
+export function matchesPickerFilter(item: string, filter: string): boolean {
   if (filter !== filter.toLowerCase()) {
     return item.includes(filter);
   }
 
   return item.toLowerCase().includes(filter.toLowerCase());
+}
+
+function defaultPickerMatchItems<T extends string>(
+  items: ReadonlyArray<T>,
+  query: string,
+): Array<T> {
+  return items.filter((item) => matchesPickerFilter(item, query));
 }
 
 export class Picker<T extends string> implements FormComponent {
@@ -487,6 +529,20 @@ export class Picker<T extends string> implements FormComponent {
   #items: Array<T>;
   #itemLimit: number;
   #lazyLoadStep: number;
+  #matchItems: (
+    items: ReadonlyArray<T>,
+    query: string,
+  ) => Array<T> | Promise<Array<T>>;
+  #describeItem: PickerOptions<T>["describeItem"];
+  #handleAction: PickerOptions<T>["handleAction"];
+  /**
+   * Last resolved match set for the active filter. `null` means "no filter
+   * or no matches computed yet"; while an async matcher is pending this
+   * keeps the previous result set so rows do not flash empty.
+   */
+  #matchedItems: Array<T> | null = null;
+  /** Staleness token: bumped on every match refresh, guards async results. */
+  #matchSeq = 0;
   #selectList: SelectList | null = null;
   #selectedIndex = 0;
   #selectedValue: T | null = null;
@@ -538,6 +594,9 @@ export class Picker<T extends string> implements FormComponent {
     this.#items = items;
     this.#itemLimit = itemLimit;
     this.#lazyLoadStep = lazyLoadStep;
+    this.#matchItems = config.matchItems ?? defaultPickerMatchItems;
+    this.#describeItem = config.describeItem;
+    this.#handleAction = config.handleAction;
     this.#styles = styles;
     this.#visibleCount = Math.min(items.length, itemLimit);
 
@@ -606,10 +665,31 @@ export class Picker<T extends string> implements FormComponent {
     const index = this.#items.indexOf(value);
     if (index < 0) throw new Error(`Unknown picker value: ${value}`);
     this.#Filter.value = "";
+    this.#refreshMatches();
     this.#selectedIndex = index;
     this.#visibleCount = Math.max(this.#visibleCount, index + 1);
     this.#syncSelectList();
     this.#syncFilter();
+  }
+
+  /**
+   * Removes the first item matching `value` without touching the active
+   * filter. Returns true when an item was removed.
+   */
+  removeItem(value: T): boolean {
+    const index = this.#items.indexOf(value);
+    if (index < 0) return false;
+
+    this.#items = [
+      ...this.#items.slice(0, index),
+      ...this.#items.slice(index + 1),
+    ];
+    this.#selectedIndex = 0;
+    this.#selectedValue = null;
+    this.#refreshMatches();
+    this.#syncSelectList();
+    this.#syncFilter();
+    return true;
   }
 
   capturesInput(data: string): boolean {
@@ -617,11 +697,17 @@ export class Picker<T extends string> implements FormComponent {
   }
 
   handleInput(data: string) {
+    if (this.#handleAction?.(data, this)) {
+      this.tui.requestRender();
+      return;
+    }
+
     const nextFilter = this.#Filter.updateFilter(this.#Filter.value, data);
     if (nextFilter !== this.#Filter.value) {
       this.#Filter.value = nextFilter;
       this.#selectedIndex = 0;
       this.#selectedValue = null;
+      this.#refreshMatches();
       this.#syncSelectList();
       this.#syncFilter();
       this.tui.requestRender();
@@ -654,11 +740,14 @@ export class Picker<T extends string> implements FormComponent {
   }
 
   #createItems(items: Array<T>): SelectItem[] {
-    return items.map((command, index) => ({
-      value: command,
-      label: command,
-      description: `${index + 1}`,
-    }));
+    return items.map((item, index) => {
+      const display = this.#describeItem?.(item, index);
+      return {
+        value: item,
+        label: display?.label ?? item,
+        description: display?.description ?? `${index + 1}`,
+      };
+    });
   }
 
   #createSelectList(items: SelectItem[]) {
@@ -687,11 +776,62 @@ export class Picker<T extends string> implements FormComponent {
     return selectList;
   }
 
+  /**
+   * Recompute the match set for the active filter. Synchronous matchers
+   * resolve immediately; promise-returning matchers keep the previous
+   * `#matchedItems` visible until they settle, and only the newest
+   * generation may write back.
+   */
+  #refreshMatches() {
+    const filter = this.#Filter.value;
+    this.#matchSeq += 1;
+    const seq = this.#matchSeq;
+
+    if (filter === "") {
+      this.#matchedItems = null;
+      return;
+    }
+
+    let result: Array<T> | Promise<Array<T>>;
+    try {
+      result = this.#matchItems(this.#items, filter);
+    } catch {
+      this.#matchedItems = [];
+      return;
+    }
+
+    if (Array.isArray(result)) {
+      this.#matchedItems = result;
+      return;
+    }
+
+    void Promise.resolve(result).then(
+      (items) => {
+        if (seq !== this.#matchSeq) {
+          return;
+        }
+        this.#matchedItems = items;
+        this.#selectedIndex = 0;
+        this.#selectedValue = null;
+        this.#syncSelectList();
+        this.#syncFilter();
+        this.tui.requestRender();
+      },
+      () => {
+        if (seq !== this.#matchSeq) {
+          return;
+        }
+        this.#matchedItems = [];
+        this.#syncSelectList();
+        this.#syncFilter();
+        this.tui.requestRender();
+      },
+    );
+  }
+
   #getVisibleItems() {
     if (this.#Filter.value.length > 0) {
-      return this.#items.filter((item) =>
-        matchesPickerFilter(item, this.#Filter.value),
-      );
+      return this.#matchedItems ?? [];
     }
 
     return this.#items.slice(0, this.#visibleCount);
@@ -821,6 +961,173 @@ export class LabelledInput extends Container implements FormComponent {
 
   get value() {
     return this.#input.getValue();
+  }
+
+  setValue(value: string): void {
+    this.#input.setValue(value);
+    this.#input.handleInput("\x05");
+  }
+
+  handleInput(value: string) {
+    this.#input.handleInput(value);
+  }
+}
+
+export interface MaskedInputOptions {
+  /**
+   * Character repeated once per entered grapheme while masked.
+   * Defaults to "•".
+   */
+  maskCharacter?: string;
+  /**
+   * When true the real value is rendered. Defaults to false: secrets are
+   * never echoed while typing.
+   */
+  revealed?: boolean;
+}
+
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
+function graphemeLength(text: string): number {
+  return [...graphemeSegmenter.segment(text)].length;
+}
+
+/**
+ * Single-line masked display. The wrapped editor owns the real value; this
+ * line only ever renders mask characters (or the value when explicitly
+ * revealed) plus an end-of-input cursor cell.
+ */
+class MaskedValueLine implements Component {
+  constructor(
+    private readonly getValue: () => string,
+    private readonly isRevealed: () => boolean,
+    private readonly getMaskCharacter: () => string,
+    private readonly isFocused: () => boolean,
+  ) {}
+
+  render(width: number): string[] {
+    const prompt = "> ";
+    const availableWidth = width - visibleWidth(prompt);
+    if (availableWidth <= 0) {
+      return [truncateToWidth(prompt, width, "")];
+    }
+
+    const focused = this.isFocused();
+    const cursorWidth = focused ? 1 : 0;
+    const textWidth = availableWidth - cursorWidth;
+
+    const value = this.getValue();
+    const shown = this.isRevealed()
+      ? value
+      : this.getMaskCharacter().repeat(graphemeLength(value));
+    const shownWidth = visibleWidth(shown);
+    const visibleText =
+      shownWidth <= textWidth
+        ? shown
+        : sliceByColumn(shown, shownWidth - textWidth, textWidth, true);
+
+    const cursorMarker = focused ? CURSOR_MARKER : "";
+    const cursorCell = focused ? renderFakeCursor(" ") : "";
+    const padding = " ".repeat(
+      Math.max(0, textWidth - visibleWidth(visibleText)),
+    );
+
+    return [`${prompt}${visibleText}${cursorMarker}${cursorCell}${padding}`];
+  }
+
+  invalidate(): void {
+    // Stateless: render() derives everything from the getters on each call.
+  }
+}
+
+/**
+ * Labelled single-line input for secrets. Editing behaves like
+ * {@link LabelledInput} (same underlying editor), but the rendered line only
+ * ever shows mask characters unless the consumer explicitly reveals the
+ * value through {@link MaskedInput.setRevealed}.
+ */
+export class MaskedInput extends Container implements FormComponent {
+  #name: string;
+  #errorText = new Text("");
+  #input = new Input();
+  #labelText: Text;
+  #valueLine: MaskedValueLine;
+  #theme: FormTheme;
+  #revealed: boolean;
+  #maskCharacter: string;
+
+  constructor(
+    name: string,
+    theme: FormTheme,
+    initialValue = "",
+    options: MaskedInputOptions = {},
+  ) {
+    super();
+    this.#name = name;
+    this.#theme = theme;
+    this.#revealed = options.revealed ?? false;
+    this.#maskCharacter = options.maskCharacter ?? "•";
+    this.#labelText = new Text(name);
+    this.setValue(initialValue);
+    this.#valueLine = new MaskedValueLine(
+      () => this.#input.getValue(),
+      () => this.#revealed,
+      () => this.#maskCharacter,
+      () => this.#input.focused,
+    );
+    this.addChild(this.#labelText);
+    this.addChild(this.#valueLine);
+    this.addChild(this.#errorText);
+    this.addChild(new Spacer(1));
+  }
+
+  override invalidate(): void {
+    this.#labelText.invalidate();
+    this.#input.invalidate();
+    this.#valueLine.invalidate();
+    this.#errorText.invalidate();
+  }
+
+  setError(messages: string[]) {
+    this.#errorText.setText(
+      messages.map((message) => this.#theme.fg("error", message)).join("\n"),
+    );
+  }
+
+  clearError() {
+    this.#errorText.setText("");
+  }
+
+  setFocused(focused: boolean) {
+    this.#input.focused = focused;
+    this.setLabelTextPrefix(focused ? "› " : "  ");
+  }
+
+  setLabelTextPrefix(prefix: string) {
+    this.#labelText.setText(this.#theme.fg("accent", `${prefix}${this.#name}`));
+  }
+
+  get name() {
+    return this.#name;
+  }
+
+  get value() {
+    return this.#input.getValue();
+  }
+
+  /** Whether the real value is currently rendered instead of mask characters. */
+  get revealed() {
+    return this.#revealed;
+  }
+
+  /**
+   * Explicitly show or hide the real value. Revealing is always an explicit
+   * consumer choice; typing never echoes the secret on its own.
+   */
+  setRevealed(revealed: boolean): void {
+    this.#revealed = revealed;
   }
 
   setValue(value: string): void {

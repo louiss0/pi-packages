@@ -1,0 +1,105 @@
+name: Atuin interop
+
+# Real-CLI interoperability tests for pi-completion-atuin (issue #70).
+# Downloads the pinned Atuin v18.30.0 `atuin` + `atuin-server` binaries for
+# each runner OS and runs test/real-cli-interop.test.ts against them.
+# See pi-completion-atuin/docs/release-evidence.md for what this proves.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  ATUIN_VERSION: v18.30.0
+  NX_DAEMON: "false"
+
+jobs:
+  interop:
+    name: real-CLI interop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: macos-latest
+            # macos-latest runners are arm64.
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download Atuin binaries
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/atuinsh/atuin/releases/download/${ATUIN_VERSION}"
+          # Git Bash: RUNNER_TEMP is a Windows path — normalize to a POSIX
+          # path for mkdir/curl/tar, then convert back for Node.
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            ext="zip"
+            work="$(cygpath -u "${RUNNER_TEMP}")/atuin-${ATUIN_VERSION}"
+          else
+            ext="tar.gz"
+            work="${RUNNER_TEMP}/atuin-${ATUIN_VERSION}"
+          fi
+          mkdir -p "${work}/cli" "${work}/server"
+
+          # Release assets: tar.gz on unix (binary under <target>/), zip on
+          # Windows (flat archive — atuin.exe / atuin-server.exe at the root).
+          curl -fsSL -o "${work}/atuin.${ext}" "${base}/atuin-${TARGET}.${ext}"
+          curl -fsSL -o "${work}/atuin-server.${ext}" "${base}/atuin-server-${TARGET}.${ext}"
+
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            # Git Bash `tar` is GNU tar, which cannot read zip archives.
+            # Windows ships bsdtar (which reads zip) at System32\tar.exe;
+            # being a native binary it needs Windows paths, not POSIX ones.
+            bsdtar="$(cygpath -u "${SYSTEMROOT}/System32/tar.exe")"
+            "${bsdtar}" -xf "$(cygpath -w "${work}/atuin.${ext}")" -C "$(cygpath -w "${work}/cli")"
+            "${bsdtar}" -xf "$(cygpath -w "${work}/atuin-server.${ext}")" -C "$(cygpath -w "${work}/server")"
+            cli_bin="$(cygpath -w "${work}/cli/atuin.exe")"
+            server_bin="$(cygpath -w "${work}/server/atuin-server.exe")"
+          else
+            tar -xzf "${work}/atuin.${ext}" -C "${work}/cli" --strip-components=1
+            tar -xzf "${work}/atuin-server.${ext}" -C "${work}/server" --strip-components=1
+            chmod +x "${work}/cli/atuin" "${work}/server/atuin-server"
+            cli_bin="${work}/cli/atuin"
+            server_bin="${work}/server/atuin-server"
+          fi
+
+          # Sanity-check that the pinned binaries actually run on this OS.
+          "${cli_bin}" --version
+          "${server_bin}" --version
+
+          echo "ATUIN_BIN=${cli_bin}" >> "${GITHUB_ENV}"
+          echo "ATUIN_SERVER_BIN=${server_bin}" >> "${GITHUB_ENV}"
+
+      - name: Run real-CLI interop tests
+        run: pnpm exec nx run pi-completion-atuin:test -- test/real-cli-interop.test.ts

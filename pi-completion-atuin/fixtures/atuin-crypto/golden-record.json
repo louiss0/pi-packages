@@ -1,0 +1,27 @@
+{
+  "provenance": {
+    "source": "atuinsh/atuin crates/atuin-domain/src/record/mod.rs",
+    "ref": "v18.30.0",
+    "test": "decrypts_frozen_record_blob",
+    "note": "Golden encrypted record frozen upstream. Any change to the Atuin encryption format, the implicit-assertion bytes, or the EncryptedData wire field names must fail decryption of this blob."
+  },
+  "key": {
+    "encoding": "raw-32-bytes",
+    "hex": "5555555555555555555555555555555555555555555555555555555555555555"
+  },
+  "record": {
+    "id": "00000000-0000-0000-0000-000000000001",
+    "idx": 7,
+    "host": "00000000-0000-0000-0000-000000000002",
+    "version": "v1",
+    "tag": "history"
+  },
+  "encrypted": {
+    "raw": "v4.local.cSFhI9n30MfwkZrRAt-YAoxp6DrAMMybmLury7svdFMkapmxQmLQaRzqCfIdanPaQ55VbJjGjqwjst2AnLiBQE9cAQAyH69u2HVHrkaKv7rGtQ",
+    "cek": "{\"wpk\":\"k4.local-wrap.pie.8xXPgrNyliEUy_PnbM3S88Yk8tQQA0HN2o6jyUkGHK5duUEfW-zSCI1kSYRpyPESCK7-5822hPzRAbyZXPRVAbCkoLqqwPJ8_oi8clKEr6u8nJuIQQLHVClvYJmZyZIu\",\"kid\":\"k4.lid.2LzCmxDtbwu2tK5T1X1VLEth8umaI9vbKgTDkkt7ARR0\"}"
+  },
+  "expectedPlaintext": {
+    "encoding": "byte-array",
+    "bytes": [1, 2, 3, 4, 5]
+  }
+}
