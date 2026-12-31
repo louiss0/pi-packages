@@ -228,8 +228,17 @@ export interface AtuinConfigInspection {
   storeFailed: boolean;
   /** `secrets_filter` setting (default true). */
   secretsFilter: boolean;
+  /** `strip_trailing_whitespace` setting (default true). */
+  stripTrailingWhitespace: boolean;
   historyFilterCount: number;
   cwdFilterCount: number;
+  /**
+   * Raw `history_filter`/`cwd_filter` regex sources. Status rendering shows
+   * only the counts; the recording path compiles these into the storage
+   * filter. Values may contain sensitive patterns — never log them.
+   */
+  historyFilters: string[];
+  cwdFilters: string[];
   /** `[daemon]` settings relevant to status. */
   daemonEnabled: boolean;
   daemonAutostart: boolean;

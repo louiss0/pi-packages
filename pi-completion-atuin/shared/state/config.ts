@@ -405,6 +405,21 @@ export function inspectConfig(
     return list.length;
   };
 
+  // Like `readCount` but keeps the pattern strings: the history recording
+  // path compiles them into the storage filter (counts alone cannot).
+  const readStringList = (key: string): string[] => {
+    const raw = getSetting(merged, key);
+    if (raw === undefined) {
+      return [];
+    }
+    const list = asStringList(raw);
+    if (list === undefined) {
+      warnings.push(`${key} has an unexpected type; ignored`);
+      return [];
+    }
+    return list;
+  };
+
   const readFloat = (key: string, fallback: number): number => {
     const raw = getSetting(merged, key);
     if (raw === undefined) {
@@ -546,8 +561,11 @@ export function inspectConfig(
     syncMode: rawSyncMode,
     storeFailed: readBool("store_failed", true),
     secretsFilter: readBool("secrets_filter", true),
+    stripTrailingWhitespace: readBool("strip_trailing_whitespace", true),
     historyFilterCount: readCount("history_filter"),
     cwdFilterCount: readCount("cwd_filter"),
+    historyFilters: readStringList("history_filter"),
+    cwdFilters: readStringList("cwd_filter"),
     daemonEnabled: readBool("daemon.enabled", false),
     daemonAutostart: readBool("daemon.autostart", false),
     daemonSystemdSocket: readBool("daemon.systemd_socket", false),
