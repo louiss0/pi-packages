@@ -22,7 +22,10 @@ import {
   type PickerService,
   type PickerSession,
 } from "../shared/picker/service";
-import { DEFAULT_ATUIN_EXTENSION_SETTINGS } from "../shared/settings";
+import {
+  DEFAULT_ATUIN_EXTENSION_SETTINGS,
+  resolveAtuinBackend,
+} from "../shared/settings";
 import { EXTENSION_NAME } from "../shared/state/types";
 import { createSessionNotifier } from "./session-notify";
 
@@ -201,10 +204,6 @@ export interface AtuinHistoryPickerController {
   close(): void;
 }
 
-function resolveBackend(raw: string | undefined): "auto" | "direct" | "cli" {
-  return raw === "direct" || raw === "cli" ? raw : "auto";
-}
-
 /**
  * Compose the `alt+h` history picker for the recording entrypoint. The
  * `PickerService` is created lazily on first use and cached for the Pi
@@ -254,7 +253,7 @@ export function createAtuinHistoryPickerController(
       deleter?.close();
       deleter = undefined;
       const deps = createDeps({ cwd: ctx.cwd });
-      const backend = resolveBackend(
+      const backend = resolveAtuinBackend(
         readSetting(
           EXTENSION_NAME,
           "backend",

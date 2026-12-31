@@ -16,8 +16,8 @@
 
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
+import { openNodeSqliteDatabase } from "../node-sqlite";
 import { PINNED_SCHEMA, type PinnedMigration } from "./schema";
 import { verifyPinnedSchema, type SqliteReader } from "./store";
 
@@ -342,25 +342,7 @@ export function createNodeMetaDeps(
     mkdir: (path) => {
       mkdirSync(path, { recursive: true });
     },
-    openDatabase: (path) => {
-      const db = new DatabaseSync(path);
-      db.exec("PRAGMA busy_timeout = 5000");
-      return {
-        exec: (sql) => db.exec(sql),
-        prepare: (sql) => {
-          const stmt = db.prepare(sql);
-          const bind = (params: unknown[]) => params as SQLInputValue[];
-          return {
-            run: (...params) => stmt.run(...bind(params)),
-            all: (...params) =>
-              stmt.all(...bind(params)) as Record<string, unknown>[],
-            get: (...params) =>
-              stmt.get(...bind(params)) as Record<string, unknown> | undefined,
-          };
-        },
-        close: () => db.close(),
-      };
-    },
+    openDatabase: (path) => openNodeSqliteDatabase(path),
     ...overrides,
   };
 }

@@ -17,8 +17,8 @@
 
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
+import { openNodeSqliteDatabase } from "../node-sqlite";
 import type { SqliteDatabase } from "../state/meta";
 import { PINNED_SCHEMA, type PinnedMigration } from "../state/schema";
 import { verifyPinnedSchema, type SqliteReader } from "../state/store";
@@ -310,25 +310,7 @@ export function createNodeHistoryWriterDeps(
     mkdir: (path) => {
       mkdirSync(path, { recursive: true });
     },
-    openDatabase: (path) => {
-      const db = new DatabaseSync(path);
-      db.exec("PRAGMA busy_timeout = 5000");
-      return {
-        exec: (sql) => db.exec(sql),
-        prepare: (sql) => {
-          const stmt = db.prepare(sql);
-          const bind = (params: unknown[]) => params as SQLInputValue[];
-          return {
-            run: (...params) => stmt.run(...bind(params)),
-            all: (...params) =>
-              stmt.all(...bind(params)) as Record<string, unknown>[],
-            get: (...params) =>
-              stmt.get(...bind(params)) as Record<string, unknown> | undefined,
-          };
-        },
-        close: () => db.close(),
-      };
-    },
+    openDatabase: openNodeSqliteDatabase,
     ...overrides,
   };
 }

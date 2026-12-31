@@ -8,11 +8,12 @@
  * `node:sqlite`, and `process` implementations.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { readBytesFile, readTextFile } from "../node-host";
 import type { AtuinBackend } from "../settings";
 import { inspectConfig } from "./config";
 import {
@@ -639,22 +640,6 @@ function pidAlive(pid: number): boolean {
   } catch (error) {
     // EPERM means the process exists but is owned by someone else.
     return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-function readTextFile(path: string): string | undefined {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return undefined;
-  }
-}
-
-function readBytesFile(path: string): Uint8Array | undefined {
-  try {
-    return readFileSync(path);
-  } catch {
-    return undefined;
   }
 }
 

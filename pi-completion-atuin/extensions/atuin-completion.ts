@@ -4,7 +4,6 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import {
   getSetting,
-  type SettingDefinition,
   type SettingStorageOptions,
 } from "@juanibiapina/pi-extension-settings";
 
@@ -17,8 +16,8 @@ import {
   type CreateCompletionServiceInput,
 } from "../shared/completion/service";
 import {
-  ATUIN_EXTENSION_SETTING_DEFINITIONS,
   DEFAULT_ATUIN_EXTENSION_SETTINGS,
+  resolveAtuinBackend,
   resolveCompletionSettings,
   type AtuinBackend,
   type AtuinCompletionSettings,
@@ -26,6 +25,7 @@ import {
 } from "../shared/settings";
 import { EXTENSION_NAME } from "../shared/state/types";
 import { createSessionNotifier } from "./session-notify";
+import { registerAtuinExtensionSettings } from "./settings-registration";
 
 const COMPLETION_DEFAULTS = DEFAULT_ATUIN_EXTENSION_SETTINGS.completion;
 
@@ -43,10 +43,6 @@ export interface AtuinCompletionExtensionDependencies {
     overrides?: Partial<CompletionServiceDeps>,
   ) => CompletionServiceDeps;
   createService?: (input: CreateCompletionServiceInput) => CompletionService;
-}
-
-function resolveBackend(raw: string | undefined): AtuinBackend {
-  return raw === "direct" || raw === "cli" ? raw : "auto";
 }
 
 function readExtensionSetting(
@@ -118,12 +114,7 @@ export default function piAtuinCompletion(
     dependencies.readSetting ??
     ((name, id, fallback, options) => getSetting(name, id, fallback, options));
 
-  // The registry overwrites per extension name, so every entrypoint must
-  // emit the complete shared list — a partial list would drop settings.
-  pi.events.emit("pi-extension-settings:register", {
-    name: EXTENSION_NAME,
-    settings: [...ATUIN_EXTENSION_SETTING_DEFINITIONS] as SettingDefinition[],
-  });
+  registerAtuinExtensionSettings(pi);
 
   const openServices = new Set<CompletionService>();
 
@@ -145,7 +136,7 @@ export default function piAtuinCompletion(
     const deps = (dependencies.createDeps ?? createNodeCompletionDeps)({
       cwd: ctx.cwd,
     });
-    const backend = resolveBackend(
+    const backend = resolveAtuinBackend(
       readExtensionSetting(
         readSetting,
         ctx,

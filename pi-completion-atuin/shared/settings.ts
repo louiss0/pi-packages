@@ -12,6 +12,15 @@
  */
 export type AtuinBackend = "auto" | "direct" | "cli";
 
+/**
+ * Resolve a raw settings-store value into an `AtuinBackend`. Only the two
+ * explicit backends are honored; anything else (including unset) degrades
+ * to `"auto"`.
+ */
+export function resolveAtuinBackend(raw: string | undefined): AtuinBackend {
+  return raw === "direct" || raw === "cli" ? raw : "auto";
+}
+
 /** Completion tuning shared by the inline completion and picker surfaces. */
 export interface AtuinCompletionSettings {
   /** Show inline completions while typing shell commands. */
@@ -50,15 +59,8 @@ export interface AtuinHistoryFilterSettings {
   storeFailed: boolean;
 }
 
-/** Extension settings as consumed by shared implementation modules. */
-export interface AtuinExtensionSettings {
-  backend: AtuinBackend;
-  completion: AtuinCompletionSettings;
-  history: AtuinHistoryFilterSettings;
-}
-
 /** Spec-fixed defaults for every tunable extension setting. */
-export const DEFAULT_ATUIN_EXTENSION_SETTINGS: AtuinExtensionSettings = {
+export const DEFAULT_ATUIN_EXTENSION_SETTINGS = {
   backend: "auto",
   completion: {
     inlineCompletion: true,
@@ -66,14 +68,7 @@ export const DEFAULT_ATUIN_EXTENSION_SETTINGS: AtuinExtensionSettings = {
     excludeFailedInline: true,
     maxInlineSuggestions: 10,
   },
-  history: {
-    historyFilter: [],
-    cwdFilter: [],
-    secretsFilter: true,
-    stripTrailingWhitespace: true,
-    storeFailed: true,
-  },
-};
+} as const;
 
 /**
  * Structural mirror of `SettingDefinition` from

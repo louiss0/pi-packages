@@ -19,13 +19,8 @@
  * the shell execution path (fail-open).
  */
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import {
-  homedir,
-  hostname as osHostname,
-  userInfo as osUserInfo,
-} from "node:os";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 
 import { AtuinKey } from "../crypto/key";
 import {
@@ -50,6 +45,12 @@ import {
 } from "../state/meta";
 import { EXTENSION_NAME } from "../state/types";
 import { nowNs as wallClockNowNs } from "../time";
+import { openNodeSqliteDatabase } from "../node-sqlite";
+import {
+  probeHostname,
+  probeUsername,
+  readTextFile,
+} from "../node-host";
 import { openRecordsStore, type RecordsStore } from "../records/store";
 import {
   createPendingTrackingStore,
@@ -821,52 +822,6 @@ function makeDisabled(detail: string): HistoryRecorder {
 // Production deps
 // ---------------------------------------------------------------------------
 
-function readTextFile(path: string): string | undefined {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return undefined;
-  }
-}
-
-function probeHostname(): string | undefined {
-  try {
-    const value = osHostname();
-    return value === "" ? undefined : value;
-  } catch {
-    return undefined;
-  }
-}
-
-function probeUsername(): string | undefined {
-  try {
-    const value = osUserInfo().username;
-    return value === "" ? undefined : value;
-  } catch {
-    return undefined;
-  }
-}
-
-function openNodeDatabase(path: string): SqliteDatabase {
-  const db = new DatabaseSync(path);
-  db.exec("PRAGMA busy_timeout = 5000");
-  return {
-    exec: (sql) => db.exec(sql),
-    prepare: (sql) => {
-      const stmt = db.prepare(sql);
-      const bind = (params: unknown[]) => params as SQLInputValue[];
-      return {
-        run: (...params) => stmt.run(...bind(params)),
-        all: (...params) =>
-          stmt.all(...bind(params)) as Record<string, unknown>[],
-        get: (...params) =>
-          stmt.get(...bind(params)) as Record<string, unknown> | undefined,
-      };
-    },
-    close: () => db.close(),
-  };
-}
-
 /**
  * Real host dependencies for `createHistoryRecorder`. `cwd` must be the Pi
  * session working directory; `notify` is typically `ctx.ui.notify`.
@@ -891,7 +846,7 @@ export function createNodeHistoryRecorderDeps(
     mkdir: (path) => {
       mkdirSync(path, { recursive: true });
     },
-    openDatabase: openNodeDatabase,
+    openDatabase: openNodeSqliteDatabase,
     nowNs: wallClockNowNs,
     generateId: uuidv7,
     notify: () => undefined,

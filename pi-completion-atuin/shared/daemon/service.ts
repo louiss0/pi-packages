@@ -8,9 +8,10 @@
  * verified pinned daemon is reachable and the reason is reported.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createConnection } from "node:net";
 
+import { readTextFile } from "../node-host";
 import { inspectConfig } from "../state/config";
 import { createNodeDeps, resolveAtuinConfigLocation } from "../state/inspect";
 import type { AtuinConfigInspection } from "../state/types";
@@ -179,14 +180,6 @@ export async function probeDaemonIpc(
 // ---------------------------------------------------------------------------
 // Production deps
 // ---------------------------------------------------------------------------
-
-function readTextFile(path: string): string | undefined {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * Whether a live listener accepts on a Unix socket path. Only a completed

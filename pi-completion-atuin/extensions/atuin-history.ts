@@ -1,4 +1,3 @@
-import type { SettingDefinition } from "@juanibiapina/pi-extension-settings";
 import {
   createLocalBashOperations,
   type BashOperations,
@@ -16,13 +15,12 @@ import {
   type HistoryRecorder,
   type HistoryRecorderDeps,
 } from "../shared/history/recorder";
-import { ATUIN_EXTENSION_SETTING_DEFINITIONS } from "../shared/settings";
-import { EXTENSION_NAME } from "../shared/state/types";
 import {
   createAtuinHistoryPickerController,
   type AtuinHistoryPickerDependencies,
 } from "./history-picker";
 import { createSessionNotifier } from "./session-notify";
+import { registerAtuinExtensionSettings } from "./settings-registration";
 import {
   createAtuinSyncRuntime,
   type AtuinSyncRuntimeDependencies,
@@ -84,12 +82,7 @@ export default function piAtuinHistory(
   pi: ExtensionAPI,
   dependencies: AtuinHistoryExtensionDependencies = {},
 ): void {
-  // The registry overwrites per extension name, so every entrypoint must
-  // emit the complete shared list — a partial list would drop settings.
-  pi.events.emit("pi-extension-settings:register", {
-    name: EXTENSION_NAME,
-    settings: [...ATUIN_EXTENSION_SETTING_DEFINITIONS] as SettingDefinition[],
-  });
+  registerAtuinExtensionSettings(pi);
 
   const pickerController = createAtuinHistoryPickerController(
     dependencies.picker ?? {},

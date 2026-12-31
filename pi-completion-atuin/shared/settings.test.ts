@@ -21,16 +21,6 @@ describe("DEFAULT_ATUIN_EXTENSION_SETTINGS", () => {
       maxInlineSuggestions: 10,
     });
   });
-
-  it("defaults history filters to upstream behaviour", () => {
-    expect(DEFAULT_ATUIN_EXTENSION_SETTINGS.history).toEqual({
-      historyFilter: [],
-      cwdFilter: [],
-      secretsFilter: true,
-      stripTrailingWhitespace: true,
-      storeFailed: true,
-    });
-  });
 });
 
 describe("ATUIN_EXTENSION_SETTING_DEFINITIONS", () => {

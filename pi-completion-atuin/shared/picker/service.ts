@@ -13,13 +13,8 @@
  * service whose `open` resolves to `null`.
  */
 
-import { findVcsRoot } from "../history/vcs";
-import { openAtuinHistoryStore } from "../history/store";
-import type { AtuinHistoryStore } from "../history/types";
 import type { AtuinBackend } from "../settings";
-import { inspectConfig } from "../state/config";
-import { resolveAtuinConfigLocation } from "../state/inspect";
-import { resolveCompletionQuery } from "../completion/query";
+import { resolveHistoryServiceContext } from "../completion/service";
 import type { CompletionServiceDeps } from "../completion/service";
 import { nowNs as wallClockNowNs } from "../time";
 import {
@@ -84,19 +79,6 @@ function unavailable(detail: string): PickerService {
   };
 }
 
-function safeFindVcsRoot(deps: CompletionServiceDeps): string | undefined {
-  try {
-    return findVcsRoot(deps.cwd, {
-      exists: deps.exists,
-      isFile: deps.isFile,
-      readText: deps.readText,
-      canonicalize: deps.canonicalize,
-    });
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Resolve config, open the history store, and assemble the static query
  * context — identical inputs to `createCompletionService`, so the picker
@@ -105,51 +87,16 @@ function safeFindVcsRoot(deps: CompletionServiceDeps): string | undefined {
 export function createPickerService(
   input: CreatePickerServiceInput,
 ): PickerService {
-  const { backend, deps } = input;
-
-  if (backend === "cli") {
-    return unavailable(
-      "backend 'cli' does not support the history picker (no direct history.db reads)",
-    );
+  const { deps } = input;
+  const context = resolveHistoryServiceContext(
+    input.backend,
+    deps,
+    "the history picker",
+  );
+  if (!context.ok) {
+    return unavailable(context.detail);
   }
-
-  const pathCtx = {
-    env: deps.env,
-    homeDir: deps.homeDir,
-    cwd: deps.cwd,
-    exists: deps.exists,
-  };
-  const location = resolveAtuinConfigLocation(deps);
-  const config = inspectConfig({
-    configFile: location.configFile,
-    configDir: location.configDir,
-    unconfiguredDataDir: location.unconfiguredDataDir,
-    ctx: pathCtx,
-    readText: deps.readText,
-  });
-
-  if (config.dbPath.kind !== "file") {
-    return unavailable(
-      `db_path resolves to ${config.dbPath.kind}, not a file history.db`,
-    );
-  }
-
-  const openStore = deps.openStore ?? openAtuinHistoryStore;
-  const opened = openStore(config.dbPath.path);
-  if (!opened.ok) {
-    return unavailable(
-      `history store unavailable (${opened.unavailable.state}): ${opened.unavailable.detail}`,
-    );
-  }
-  const store: AtuinHistoryStore = opened.store;
-
-  const resolution = resolveCompletionQuery({
-    env: deps.env,
-    cwd: deps.cwd,
-    hostname: deps.hostname,
-    vcsRoot: safeFindVcsRoot(deps),
-    search: config.search,
-  });
+  const { store, resolution } = context;
 
   const baseQuery = {
     context: resolution.context,

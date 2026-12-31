@@ -18,7 +18,7 @@
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
-import { verifyPinnedSchema } from "../state/store";
+import { shrinkSafeBigInts, verifyPinnedSchema } from "../state/store";
 import type { AtuinStoreInspection } from "../state/types";
 import { nowNs as wallClockNowNs } from "../time";
 import { decodeHistoryRow } from "./entries";
@@ -64,28 +64,6 @@ export interface HistoryStoreDeps {
 /** `IN`-list chunk size for representative lookups — far below SQLite's
  * variable limit and keeps each query small. */
 const REPRESENTATIVE_CHUNK = 400;
-
-/**
- * `verifyPinnedSchema` (shared/state, pinned by #49) compares `success`
- * with `!== 1`, which a `readBigInts` connection reports as `1n`. The
- * verification queries only touch small integer columns, so shrink any
- * safe-range bigint back to a number for that one adapter; query results
- * keep full bigint precision.
- */
-function shrinkSafeBigInts(
-  row: Record<string, unknown>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(row)) {
-    out[key] =
-      typeof value === "bigint" &&
-      value >= BigInt(Number.MIN_SAFE_INTEGER) &&
-      value <= BigInt(Number.MAX_SAFE_INTEGER)
-        ? Number(value)
-        : value;
-  }
-  return out;
-}
 
 /**
  * Production opener: `DatabaseSync` read-only with bigint integers (the

@@ -15,10 +15,16 @@
  * built-in completion behavior.
  */
 
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { hostname as osHostname, homedir } from "node:os";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 
 import { findVcsRoot } from "../history/vcs";
+import {
+  canonicalizePath,
+  isFile,
+  probeHostname,
+  readTextFile,
+} from "../node-host";
 import { openAtuinHistoryStore } from "../history/store";
 import type {
   AtuinHistoryStore,
@@ -29,6 +35,7 @@ import type { AtuinBackend } from "../settings";
 import { inspectConfig } from "../state/config";
 import { resolveAtuinConfigLocation } from "../state/inspect";
 import { resolveCompletionQuery } from "./query";
+import type { CompletionQueryResolution } from "./query";
 
 /** Host facts and probes the service needs; all injected for tests. */
 export interface CompletionServiceDeps {
@@ -121,20 +128,41 @@ function safeFindVcsRoot(deps: CompletionServiceDeps): string | undefined {
 }
 
 /**
- * Resolve config, open the history store, and assemble the static query
- * context. The `cli` backend never reads `history.db` directly — the CLI
- * owns its own data-dir semantics and per-keystroke shell-outs are not a
- * viable completion path, so the service reports `unavailable` instead.
+ * Result of the shared config/store/query preamble used by both the inline
+ * completion service and the history picker service.
  */
-export function createCompletionService(
-  input: CreateCompletionServiceInput,
-): CompletionService {
-  const { backend, deps } = input;
+export type HistoryServiceContext =
+  | {
+      ok: true;
+      /** Open read-only `history.db` handle; caller owns `close()`. */
+      store: AtuinHistoryStore;
+      /** Static per-session query resolution (context, modes, frecency). */
+      resolution: CompletionQueryResolution;
+    }
+  | { ok: false; detail: string };
 
+/**
+ * Resolve the effective Atuin config, open `history.db` read-only through
+ * the pinned-schema store, and assemble the static query context — the
+ * identical preamble `createCompletionService` and `createPickerService`
+ * share so both surfaces always agree on filter modes and frecency.
+ *
+ * The `cli` backend never reads `history.db` directly — the CLI owns its
+ * own data-dir semantics and per-keystroke shell-outs are not viable, so
+ * `featureDescription` (e.g. `"inline completion"`, `"the history picker"`)
+ * is interpolated into the unavailable detail. Non-file `db_path` and
+ * failed pinned-schema opens also resolve `ok: false`.
+ */
+export function resolveHistoryServiceContext(
+  backend: AtuinBackend,
+  deps: CompletionServiceDeps,
+  featureDescription: string,
+): HistoryServiceContext {
   if (backend === "cli") {
-    return unavailable(
-      "backend 'cli' does not support inline completion (no direct history.db reads)",
-    );
+    return {
+      ok: false,
+      detail: `backend 'cli' does not support ${featureDescription} (no direct history.db reads)`,
+    };
   }
 
   const pathCtx = {
@@ -153,19 +181,20 @@ export function createCompletionService(
   });
 
   if (config.dbPath.kind !== "file") {
-    return unavailable(
-      `db_path resolves to ${config.dbPath.kind}, not a file history.db`,
-    );
+    return {
+      ok: false,
+      detail: `db_path resolves to ${config.dbPath.kind}, not a file history.db`,
+    };
   }
 
   const openStore = deps.openStore ?? openAtuinHistoryStore;
   const opened = openStore(config.dbPath.path);
   if (!opened.ok) {
-    return unavailable(
-      `history store unavailable (${opened.unavailable.state}): ${opened.unavailable.detail}`,
-    );
+    return {
+      ok: false,
+      detail: `history store unavailable (${opened.unavailable.state}): ${opened.unavailable.detail}`,
+    };
   }
-  const store: AtuinHistoryStore = opened.store;
 
   const resolution = resolveCompletionQuery({
     env: deps.env,
@@ -174,6 +203,28 @@ export function createCompletionService(
     vcsRoot: safeFindVcsRoot(deps),
     search: config.search,
   });
+
+  return { ok: true, store: opened.store, resolution };
+}
+
+/**
+ * Resolve config, open the history store, and assemble the static query
+ * context. The `cli` backend never reads `history.db` directly — the CLI
+ * owns its own data-dir semantics and per-keystroke shell-outs are not a
+ * viable completion path, so the service reports `unavailable` instead.
+ */
+export function createCompletionService(
+  input: CreateCompletionServiceInput,
+): CompletionService {
+  const context = resolveHistoryServiceContext(
+    input.backend,
+    input.deps,
+    "inline completion",
+  );
+  if (!context.ok) {
+    return unavailable(context.detail);
+  }
+  const { store, resolution } = context;
 
   const baseQuery = {
     context: resolution.context,
@@ -204,39 +255,6 @@ export function createCompletionService(
 // Production deps
 // ---------------------------------------------------------------------------
 
-function readTextFile(path: string): string | undefined {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return undefined;
-  }
-}
-
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function canonicalize(path: string): string | undefined {
-  try {
-    return realpathSync(path);
-  } catch {
-    return undefined;
-  }
-}
-
-function probeHostname(): string | undefined {
-  try {
-    const value = osHostname();
-    return value === "" ? undefined : value;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Wire the real host implementations. `cwd`/`env`/`homeDir` default to the
  * process values; tests inject fakes through `CompletionServiceDeps`
@@ -253,7 +271,7 @@ export function createNodeCompletionDeps(
     exists: existsSync,
     isFile,
     readText: readTextFile,
-    canonicalize,
+    canonicalize: canonicalizePath,
     ...overrides,
   };
 }

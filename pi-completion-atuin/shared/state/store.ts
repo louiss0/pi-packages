@@ -65,6 +65,27 @@ function asVersion(value: unknown): number | undefined {
 }
 
 /**
+ * `verifyPinnedSchema` compares `success` with `!== 1`, which a
+ * `readBigInts` connection reports as `1n`. The verification queries only
+ * touch small integer columns, so shrink any safe-range bigint back to a
+ * number for that one adapter; query results keep full bigint precision.
+ */
+export function shrinkSafeBigInts(
+  row: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    out[key] =
+      typeof value === "bigint" &&
+      value >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      value <= BigInt(Number.MAX_SAFE_INTEGER)
+        ? Number(value)
+        : value;
+  }
+  return out;
+}
+
+/**
  * Compare an open database's `_sqlx_migrations` contents and table set
  * against the pinned schema for `kind`.
  */

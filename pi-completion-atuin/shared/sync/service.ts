@@ -21,9 +21,8 @@
  * there is no silent fallback.
  */
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { homedir, hostname as osHostname, userInfo } from "node:os";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 
 import { AtuinKey } from "../crypto/key";
 import {
@@ -43,6 +42,12 @@ import { openRecordsStore } from "../records/store";
 import type { RecordsStore } from "../records/store";
 import { inspectConfig } from "../state/config";
 import { resolveAtuinConfigLocation } from "../state/inspect";
+import { openNodeSqliteDatabase } from "../node-sqlite";
+import {
+  probeHostname,
+  probeUsername,
+  readTextFile,
+} from "../node-host";
 import type { SqliteDatabase } from "../state/meta";
 import {
   lastSyncTimeMs,
@@ -667,55 +672,17 @@ export function createNodeSyncServiceDeps(
       }
     })(),
     cwd: process.cwd(),
-    hostname: safeHostname(),
-    username: safeUsername(),
+    hostname: probeHostname(),
+    username: probeUsername(),
     exists: (path) => existsSync(path),
-    readText: (path) => {
-      try {
-        return readFileSync(path, "utf8");
-      } catch {
-        return undefined;
-      }
-    },
+    readText: readTextFile,
     mkdir: (path) => {
       mkdirSync(path, { recursive: true });
     },
-    openDatabase: (path) => {
-      const db = new DatabaseSync(path, { readBigInts: true });
-      db.exec("PRAGMA busy_timeout = 5000");
-      return {
-        exec: (sql) => db.exec(sql),
-        prepare: (sql) => {
-          const stmt = db.prepare(sql);
-          const bind = (params: unknown[]) => params as SQLInputValue[];
-          return {
-            run: (...params) => stmt.run(...bind(params)),
-            all: (...params) =>
-              stmt.all(...bind(params)) as Record<string, unknown>[],
-            get: (...params) =>
-              stmt.get(...bind(params)) as Record<string, unknown> | undefined,
-          };
-        },
-        close: () => db.close(),
-      };
-    },
+    // `readBigInts`: the sync store timestamps carry unix nanoseconds, far
+    // beyond f64 precision — see `openNodeSqliteDatabase`.
+    openDatabase: (path) => openNodeSqliteDatabase(path, { readBigInts: true }),
     nowMs: () => Date.now(),
     ...overrides,
   };
-}
-
-function safeHostname(): string | undefined {
-  try {
-    return osHostname();
-  } catch {
-    return undefined;
-  }
-}
-
-function safeUsername(): string | undefined {
-  try {
-    return userInfo().username;
-  } catch {
-    return undefined;
-  }
 }

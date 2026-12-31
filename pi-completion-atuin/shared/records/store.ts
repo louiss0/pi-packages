@@ -20,12 +20,16 @@
 
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { unpackEncryptedData, type EncryptedData } from "../crypto/envelope";
+import { openNodeSqliteDatabase } from "../node-sqlite";
 import type { SqliteDatabase, SqliteStatement } from "../state/meta";
 import { PINNED_SCHEMA, type PinnedMigration } from "../state/schema";
-import { verifyPinnedSchema, type SqliteReader } from "../state/store";
+import {
+  shrinkSafeBigInts,
+  verifyPinnedSchema,
+  type SqliteReader,
+} from "../state/store";
 import { isPlaintextRecordTag } from "./tag";
 import { uuidHyphenated } from "../uuid";
 
@@ -283,28 +287,6 @@ function asSafeIdx(value: unknown): number | undefined {
   return typeof n === "number" && Number.isSafeInteger(n) && n >= 0
     ? n
     : undefined;
-}
-
-/**
- * `verifyPinnedSchema` compares `success` with `!== 1`, which a
- * `readBigInts` connection reports as `1n`. The verification queries only
- * touch small integer columns, so shrink any safe-range bigint back to a
- * number for that one adapter; query results keep full bigint precision
- * (same adapter as `shared/history/store.ts`).
- */
-function shrinkSafeBigInts(
-  row: Record<string, unknown>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(row)) {
-    out[key] =
-      typeof value === "bigint" &&
-      value >= BigInt(Number.MIN_SAFE_INTEGER) &&
-      value <= BigInt(Number.MAX_SAFE_INTEGER)
-        ? Number(value)
-        : value;
-  }
-  return out;
 }
 
 function asStrictIdx(value: unknown, column: string): number {
@@ -609,29 +591,12 @@ export function createNodeRecordsStoreDeps(
     mkdir: (path) => {
       mkdirSync(path, { recursive: true });
     },
-    openDatabase: (path) => {
+    openDatabase: (path) =>
       // `readBigInts`: `store.timestamp` holds unix nanoseconds (~1.8e18),
       // far beyond f64 precision — node:sqlite refuses to return it as a
       // number. Every row decoder accepts bigint (`asSafeIdx`,
       // `asTimestampNs`, the `changes` check in `pushUnique`).
-      const db = new DatabaseSync(path, { readBigInts: true });
-      db.exec("PRAGMA busy_timeout = 5000");
-      return {
-        exec: (sql) => db.exec(sql),
-        prepare: (sql) => {
-          const stmt = db.prepare(sql);
-          const bind = (params: unknown[]) => params as SQLInputValue[];
-          return {
-            run: (...params) => stmt.run(...bind(params)),
-            all: (...params) =>
-              stmt.all(...bind(params)) as Record<string, unknown>[],
-            get: (...params) =>
-              stmt.get(...bind(params)) as Record<string, unknown> | undefined,
-          };
-        },
-        close: () => db.close(),
-      };
-    },
+      openNodeSqliteDatabase(path, { readBigInts: true }),
     ...overrides,
   };
 }

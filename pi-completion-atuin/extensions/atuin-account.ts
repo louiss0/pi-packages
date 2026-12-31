@@ -14,7 +14,6 @@ import {
 } from "@earendil-works/pi-tui";
 import {
   getSetting,
-  type SettingDefinition,
   type SettingStorageOptions,
 } from "@juanibiapina/pi-extension-settings";
 
@@ -52,7 +51,7 @@ import {
   type NodeLogoutDepsInput,
 } from "../shared/account/node-deps";
 import {
-  ATUIN_EXTENSION_SETTING_DEFINITIONS,
+  resolveAtuinBackend,
   type AtuinBackend,
 } from "../shared/settings";
 import {
@@ -62,6 +61,7 @@ import {
 } from "../shared/state/inspect";
 import { renderAtuinStatusText } from "../shared/state/render";
 import { EXTENSION_NAME, type AtuinStateSnapshot } from "../shared/state/types";
+import { registerAtuinExtensionSettings } from "./settings-registration";
 
 const COMMAND_NAME = "atuin";
 const LOGIN_COMMAND_NAME = "atuin:login";
@@ -483,10 +483,6 @@ export interface AtuinAccountExtensionDependencies {
   copyKey?: (text: string) => Promise<void>;
 }
 
-function resolveBackend(raw: string | undefined): AtuinBackend {
-  return raw === "direct" || raw === "cli" ? raw : "auto";
-}
-
 function readConfiguredBackend(
   ctx: ExtensionCommandContext,
   dependencies: AtuinAccountExtensionDependencies,
@@ -499,7 +495,7 @@ function readConfiguredBackend(
       fallback: string,
       options: SettingStorageOptions,
     ) => getSetting(name, id, fallback, options));
-  return resolveBackend(
+  return resolveAtuinBackend(
     readSetting(EXTENSION_NAME, "backend", "auto", { cwd: ctx.cwd }),
   );
 }
@@ -854,13 +850,7 @@ export default function piAtuinAccount(
   pi: ExtensionAPI,
   dependencies: AtuinAccountExtensionDependencies = {},
 ): void {
-  // The settings registry overwrites per extension name, so every
-  // entrypoint emits the complete shared list — a partial list would drop
-  // the completion settings from the settings UI.
-  pi.events.emit("pi-extension-settings:register", {
-    name: EXTENSION_NAME,
-    settings: [...ATUIN_EXTENSION_SETTING_DEFINITIONS] as SettingDefinition[],
-  });
+  registerAtuinExtensionSettings(pi);
 
   pi.registerCommand(COMMAND_NAME, {
     description: "Show Atuin installation and sync status",
