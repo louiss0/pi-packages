@@ -38,6 +38,11 @@
   },
   "dependencies": {
     "@juanibiapina/pi-extension-settings": "catalog:",
+    "@scure/bip39": "catalog:",
+    "@stablelib/base64": "catalog:",
+    "@stablelib/blake2b": "catalog:",
+    "@stablelib/xchacha20": "catalog:",
+    "paseto-ts": "catalog:",
     "rregex": "catalog:",
     "smol-toml": "catalog:"
   }
