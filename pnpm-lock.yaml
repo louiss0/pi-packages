@@ -81,6 +81,9 @@ catalogs:
     paseto-ts:
       specifier: ^2.0.8
       version: 2.0.8
+    rregex:
+      specifier: ^1.13.5
+      version: 1.13.5
     smol-toml:
       specifier: ^1.9.0
       version: 1.9.0
@@ -328,6 +331,9 @@ importers:
       paseto-ts:
         specifier: 'catalog:'
         version: 2.0.8
+      rregex:
+        specifier: 'catalog:'
+        version: 1.13.5
       smol-toml:
         specifier: 'catalog:'
         version: 1.9.0
@@ -4708,6 +4714,9 @@ packages:
   router@2.3.0:
     resolution: {integrity: sha512-bpowRfGjEPe8t9R6fJIzhwmyCGAXwKvxBUsgJm+bJukwdcWmUXbMo7p22w7aYmQBPQTUMNqMV39YX0kMou3z8w==}
     engines: {node: '>= 18'}
+
+  rregex@1.13.5:
+    resolution: {integrity: sha512-xKsP82KuwIIcIUI0ONqriY4pfS5Ym6gePrnQIaf1A6W3f0JFtkE+sDuABpbIeJPoRWjisepBfUaEbbOEzKK9eQ==}
 
   run-parallel@1.2.0:
     resolution: {integrity: sha512-5l4VyZR86LZ/lDxZTR6jqL8AFE2S0IFLMP26AbjsLVADxHdhB/c0GUsH+y39UfCi3dzz8OlQuPmnaJOMoDHQBA==}
@@ -10224,6 +10233,8 @@ snapshots:
       path-to-regexp: 8.4.2
     transitivePeerDependencies:
       - supports-color
+
+  rregex@1.13.5: {}
 
   run-parallel@1.2.0:
     dependencies:
