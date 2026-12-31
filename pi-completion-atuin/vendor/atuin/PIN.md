@@ -22,6 +22,9 @@ the same repo-relative path in `atuinsh/atuin` at the annotated tag
 | `crates/atuin-client/src/settings.rs`           | same          | `history_filter`/`cwd_filter`/`secrets_filter`/`store_failed`/`strip_trailing_whitespace` definitions and defaults |
 | `crates/atuin-client/src/history.rs`            | same          | `History::should_save` / `prepare_for_storage` semantics and upstream test cases                                   |
 | `crates/atuin/src/command/client/history.rs`    | same          | `store_failed` end-of-command handling                                                                             |
+| `crates/atuin-daemon/proto/common.proto`        | same          | `Uuid`/`HistoryId`/`RecordId` shared daemon messages                                                               |
+| `crates/atuin-daemon/proto/history.proto`       | same          | `history.History` service: `Status`, `StartHistory`, `EndHistory`, `CancelHistory`, `DeleteHistory`, `LoggedIn`    |
+| `crates/atuin-daemon/proto/search.proto`        | same          | `search.Search` service: `RebuildIndex` (post-sync index rebuild)                                                  |
 
 ## Regenerating
 
@@ -30,3 +33,7 @@ expands the `macro_rules!` definitions they contain, and emits
 `shared/secrets/detectors.generated.ts`. To re-pin, replace the files under
 this directory with the new tag's copies, update the commit above, and run
 `pnpm nx run pi-completion-atuin:generate-detectors`.
+
+The `*.proto` files are loaded at runtime by `shared/daemon/` via
+`@grpc/proto-loader`; they are data files, not code inputs to the detector
+generator.

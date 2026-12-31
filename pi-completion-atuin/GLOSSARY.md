@@ -39,6 +39,15 @@ record layout, sync behavior, and daemon IPC. Unknown or partially understood
 schemas and protocols fail closed for writes.
 _Avoid_: version range, best effort
 
+**Daemon IPC session**:
+The verified `shared/daemon/` channel to a running Atuin 18.30.x daemon:
+transport location (Unix socket candidates or Windows localhost TCP), the
+`x-atuin-build` handshake, and the history lifecycle RPCs (`Status`,
+`StartHistory`, `EndHistory`, `CancelHistory`, `DeleteHistory`, `LoggedIn`).
+Only verified pinned builds are accepted; unsupported or unverifiable daemons
+fail closed.
+_Avoid_: daemon client, IPC wrapper
+
 **Atuin state inspection**:
 The read-only, Pi-free detection under `shared/state/` that resolves Atuin
 paths and effective config, verifies each local store against the pinned

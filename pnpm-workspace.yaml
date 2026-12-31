@@ -23,6 +23,8 @@ catalog:
   "@earendil-works/pi-ai": "^1.8.0"
   "@earendil-works/pi-coding-agent": "^1.8.0"
   "@earendil-works/pi-tui": "^1.8.0"
+  "@grpc/grpc-js": "^1.14.7"
+  "@grpc/proto-loader": "^0.8.1"
   "@juanibiapina/pi-extension-settings": "^0.10.0"
   "@biomejs/biome": "^2.6.10"
   "@eslint/js": "^10.0.1"

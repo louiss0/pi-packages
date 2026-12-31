@@ -39,6 +39,8 @@
   },
   "dependencies": {
     "@code-fixer-23/pi-form-components": "workspace:*",
+    "@grpc/grpc-js": "catalog:",
+    "@grpc/proto-loader": "catalog:",
     "@juanibiapina/pi-extension-settings": "catalog:",
     "@scure/bip39": "catalog:",
     "@stablelib/base64": "catalog:",
