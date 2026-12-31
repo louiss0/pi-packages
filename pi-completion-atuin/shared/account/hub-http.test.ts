@@ -224,3 +224,201 @@ describe("record endpoints", () => {
     expect(url.searchParams.get("count")).toBe("5");
   });
 });
+
+describe("loginWithPassword", () => {
+  it("POSTs username/password/totp_code to /api/v0/login", async () => {
+    const { fetch, calls } = makeFetch(() =>
+      jsonResponse(200, {
+        session: "atapi_tok",
+        auth: "hub",
+        user_id: "user-1",
+      }),
+    );
+    const client = clientWith(fetch);
+
+    await expect(
+      client.loginWithPassword({
+        username: "alice",
+        password: "pw1",
+        totpCode: "123456",
+      }),
+    ).resolves.toEqual({
+      status: "success",
+      session: "atapi_tok",
+      auth: "hub",
+      userId: "user-1",
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("https://hub.example.com/api/v0/login");
+    expect(calls[0]!.method).toBe("POST");
+    expect(JSON.parse(calls[0]!.body!)).toEqual({
+      username: "alice",
+      password: "pw1",
+      totp_code: "123456",
+    });
+  });
+
+  it("omits totp_code when no code was supplied", async () => {
+    const { fetch, calls } = makeFetch(() =>
+      jsonResponse(200, { session: "cli-sess", auth: "cli" }),
+    );
+    const client = clientWith(fetch);
+
+    await expect(
+      client.loginWithPassword({ username: "alice", password: "pw1" }),
+    ).resolves.toEqual({
+      status: "success",
+      session: "cli-sess",
+      auth: "cli",
+    });
+    expect(JSON.parse(calls[0]!.body!)).toEqual({
+      username: "alice",
+      password: "pw1",
+    });
+  });
+
+  it("returns two-factor-required on 403 with code 2fa_required", async () => {
+    const { fetch } = makeFetch(() =>
+      jsonResponse(403, {
+        reason: "two-factor authentication required",
+        code: "2fa_required",
+      }),
+    );
+    const client = clientWith(fetch);
+    await expect(
+      client.loginWithPassword({ username: "a", password: "p" }),
+    ).resolves.toEqual({ status: "two-factor-required" });
+  });
+
+  it("surfaces the Hub reason on a non-2fa 403", async () => {
+    const { fetch } = makeFetch(() =>
+      jsonResponse(403, { reason: "account suspended", code: "banned" }),
+    );
+    const client = clientWith(fetch);
+    await expect(
+      client.loginWithPassword({ username: "a", password: "p" }),
+    ).rejects.toMatchObject({
+      code: "account.auth-failed",
+      message: "account suspended",
+    });
+  });
+
+  it("maps 401 to invalid credentials", async () => {
+    const { fetch } = makeFetch(() => jsonResponse(401, {}));
+    const client = clientWith(fetch);
+    await expect(
+      client.loginWithPassword({ username: "a", password: "p" }),
+    ).rejects.toMatchObject({
+      code: "account.auth-failed",
+      message: expect.stringContaining("invalid credentials"),
+    });
+  });
+
+  it("maps other statuses to a Hub login status error", async () => {
+    const { fetch } = makeFetch(() => jsonResponse(500, {}));
+    const client = clientWith(fetch);
+    await expect(
+      client.loginWithPassword({ username: "a", password: "p" }),
+    ).rejects.toMatchObject({
+      code: "account.auth-failed",
+      message: expect.stringContaining("500"),
+    });
+  });
+
+  it("rejects a success body without a session token", async () => {
+    const { fetch } = makeFetch(() => jsonResponse(200, { auth: "hub" }));
+    const client = clientWith(fetch);
+    await expect(
+      client.loginWithPassword({ username: "a", password: "p" }),
+    ).rejects.toMatchObject({ code: "account.auth-failed" });
+  });
+
+  it("wraps transport failures as account.http", async () => {
+    const failing: HttpFetch = async () => {
+      throw new Error("connection reset");
+    };
+    const client = clientWith(failing);
+    await expect(
+      client.loginWithPassword({ username: "a", password: "p" }),
+    ).rejects.toMatchObject({ code: "account.http" });
+  });
+});
+
+describe("registerAccount", () => {
+  it("POSTs email/username/password to /api/v0/register", async () => {
+    const { fetch, calls } = makeFetch(() =>
+      jsonResponse(200, {
+        session: "atapi_reg",
+        auth: "hub",
+        user_id: "user-2",
+      }),
+    );
+    const client = clientWith(fetch);
+
+    await expect(
+      client.registerAccount({
+        username: "alice",
+        email: "alice@example.com",
+        password: "pw1",
+      }),
+    ).resolves.toEqual({
+      session: "atapi_reg",
+      auth: "hub",
+      userId: "user-2",
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("https://hub.example.com/api/v0/register");
+    expect(calls[0]!.method).toBe("POST");
+    expect(JSON.parse(calls[0]!.body!)).toEqual({
+      email: "alice@example.com",
+      username: "alice",
+      password: "pw1",
+    });
+  });
+
+  it("surfaces the Hub reason on rejection", async () => {
+    const { fetch } = makeFetch(() =>
+      jsonResponse(400, { reason: "username already taken" }),
+    );
+    const client = clientWith(fetch);
+    await expect(
+      client.registerAccount({
+        username: "alice",
+        email: "a@b.c",
+        password: "pw",
+      }),
+    ).rejects.toMatchObject({
+      code: "account.register-failed",
+      message: "username already taken",
+    });
+  });
+
+  it("falls back to a status error without a reason body", async () => {
+    const { fetch } = makeFetch(() => jsonResponse(500, {}));
+    const client = clientWith(fetch);
+    await expect(
+      client.registerAccount({
+        username: "alice",
+        email: "a@b.c",
+        password: "pw",
+      }),
+    ).rejects.toMatchObject({
+      code: "account.register-failed",
+      message: expect.stringContaining("500"),
+    });
+  });
+
+  it("rejects a success body without a session token", async () => {
+    const { fetch } = makeFetch(() => jsonResponse(200, {}));
+    const client = clientWith(fetch);
+    await expect(
+      client.registerAccount({
+        username: "alice",
+        email: "a@b.c",
+        password: "pw",
+      }),
+    ).rejects.toMatchObject({ code: "account.register-failed" });
+  });
+});

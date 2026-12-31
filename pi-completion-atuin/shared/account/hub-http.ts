@@ -62,6 +62,36 @@ export type HubVerifyPoll =
   | { status: "complete"; token: string; userId?: string }
   | { status: "failed"; error: string };
 
+/**
+ * Session material returned by the Hub `login`/`register` endpoints,
+ * mirroring upstream `LoginResponse`/`RegisterResponse` (`atuin_domain::api`).
+ */
+export interface HubSessionCredentials {
+  session: string;
+  /**
+   * Upstream `auth` field: `"hub"` for Hub API tokens, `"cli"` for legacy
+   * CLI session tokens; absent on servers that predate it.
+   */
+  auth?: string;
+  /** The id of the user the session logs in, when the Hub said. */
+  userId?: string;
+}
+
+/**
+ * Outcome of `POST /api/v0/login`. A `2fa_required` challenge resolves to
+ * `{status: "two-factor-required"}` so the caller can prompt for a TOTP
+ * code and retry; every other outcome is success or a thrown
+ * `AtuinAccountError` (upstream `AuthResponse`).
+ */
+export type HubPasswordLoginResult =
+  | {
+      status: "success";
+      session: string;
+      auth?: string;
+      userId?: string;
+    }
+  | { status: "two-factor-required" };
+
 export interface HubClientOptions {
   /** Hub auth/account API base (`hub_endpoint()` upstream). */
   hubEndpoint: string;
@@ -92,6 +122,27 @@ export interface HubClient {
    * Throws `AtuinAccountError` on rejection or transport failure.
    */
   verifyApiToken(token: string): Promise<void>;
+  /**
+   * `POST /api/v0/login` — Hub username/password sign-in with an optional
+   * TOTP code, mirroring `HubAuthClient::login` upstream. A `2fa_required`
+   * challenge resolves to `{status: "two-factor-required"}` for the caller
+   * to answer and retry; other failures throw `AtuinAccountError`.
+   */
+  loginWithPassword(input: {
+    username: string;
+    password: string;
+    totpCode?: string;
+  }): Promise<HubPasswordLoginResult>;
+  /**
+   * `POST /api/v0/register` — direct Hub registration, mirroring
+   * `HubAuthClient::register` upstream. Throws `AtuinAccountError` on
+   * rejection.
+   */
+  registerAccount(input: {
+    username: string;
+    email: string;
+    password: string;
+  }): Promise<HubSessionCredentials>;
   /** `GET /api/v0/record` on `syncAddress` with Bearer auth. */
   recordStatus(token: string): Promise<unknown>;
   /** `GET /api/v0/record/next` on `syncAddress` with Bearer auth. */
@@ -134,6 +185,65 @@ async function hubErrorReason(
     // Not a JSON error body.
   }
   return undefined;
+}
+
+/**
+ * Best-effort `{reason, code}` extraction matching upstream
+ * `HubErrorResponse` (`auth.rs`): `reason` is a required string, so a body
+ * without one does not deserialize and is treated as absent.
+ */
+async function hubErrorBody(
+  response: HttpResponse,
+): Promise<{ reason: string; code?: string } | undefined> {
+  try {
+    const parsed = (await response.json()) as {
+      reason?: unknown;
+      code?: unknown;
+    };
+    if (typeof parsed.reason !== "string" || parsed.reason === "") {
+      return undefined;
+    }
+    return {
+      reason: parsed.reason,
+      ...(typeof parsed.code === "string" && parsed.code !== ""
+        ? { code: parsed.code }
+        : {}),
+    };
+  } catch {
+    // Not a JSON error body.
+    return undefined;
+  }
+}
+
+/** Parse a Hub login/register success body into session credentials. */
+async function hubSessionCredentials(
+  response: HttpResponse,
+  failure: {
+    code: "account.auth-failed" | "account.register-failed";
+    message: string;
+  },
+): Promise<HubSessionCredentials> {
+  let parsed: unknown;
+  try {
+    parsed = await response.json();
+  } catch (error) {
+    throw accountError(
+      failure.code,
+      "the Hub response could not be understood",
+      error,
+    );
+  }
+  const session = isPlainObject(parsed) ? parsed["session"] : undefined;
+  if (typeof session !== "string" || session === "") {
+    throw accountError(failure.code, failure.message);
+  }
+  const auth = isPlainObject(parsed) ? parsed["auth"] : undefined;
+  const userId = isPlainObject(parsed) ? parsed["user_id"] : undefined;
+  return {
+    session,
+    ...(typeof auth === "string" && auth !== "" ? { auth } : {}),
+    ...(typeof userId === "string" && userId !== "" ? { userId } : {}),
+  };
 }
 
 /** Mirror upstream `status_message` for Hub endpoints. */
@@ -308,6 +418,83 @@ export function createHubClient(options: HubClientOptions): HubClient {
       }
       await checkedHubResponse(response);
       // A 2xx `/api/v0/me` accepts the token; the body is not needed.
+    },
+
+    async loginWithPassword(input) {
+      const url = appendUrlPath(hubEndpoint, "api/v0/login");
+      const body: Record<string, unknown> = {
+        username: input.username,
+        password: input.password,
+      };
+      // Upstream skips serializing `totp_code` when absent.
+      if (input.totpCode !== undefined) {
+        body["totp_code"] = input.totpCode;
+      }
+
+      const response = await hubRequest("POST", url, {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const status = response.status;
+
+      if (status >= 200 && status < 300) {
+        const credentials = await hubSessionCredentials(response, {
+          code: "account.auth-failed",
+          message: "login response did not contain a session token",
+        });
+        return { status: "success", ...credentials };
+      }
+
+      // Upstream `HubAuthClient::login`: only a 403 carries the machine-
+      // readable `code`; `2fa_required` asks the caller to retry with a
+      // TOTP code, any other reason fails with that reason.
+      if (status === 403) {
+        const err = await hubErrorBody(response);
+        if (err?.code === "2fa_required") {
+          return { status: "two-factor-required" };
+        }
+        if (err !== undefined) {
+          throw accountError("account.auth-failed", err.reason);
+        }
+      }
+      if (status === 401) {
+        throw accountError("account.auth-failed", "invalid credentials");
+      }
+      throw accountError(
+        "account.auth-failed",
+        `Hub login failed with status ${status}`,
+      );
+    },
+
+    async registerAccount(input) {
+      const url = appendUrlPath(hubEndpoint, "api/v0/register");
+      const response = await hubRequest("POST", url, {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: input.email,
+          username: input.username,
+          password: input.password,
+        }),
+      });
+      const status = response.status;
+
+      if (status >= 200 && status < 300) {
+        return hubSessionCredentials(response, {
+          code: "account.register-failed",
+          message: "register response did not contain a session token",
+        });
+      }
+
+      // Upstream `HubAuthClient::register`: any error body with a `reason`
+      // fails with that reason, on any status.
+      const err = await hubErrorBody(response);
+      if (err !== undefined) {
+        throw accountError("account.register-failed", err.reason);
+      }
+      throw accountError(
+        "account.register-failed",
+        `Hub registration failed with status ${status}`,
+      );
     },
 
     async recordStatus(token) {

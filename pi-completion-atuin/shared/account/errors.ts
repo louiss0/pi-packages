@@ -45,6 +45,8 @@ export type AtuinAccountErrorCode =
   | "account.login-failed"
   /** Registration found the username already in use (GET /user 2xx). */
   | "account.username-taken"
+  /** The Hub rejected a direct `/api/v0/register` request. */
+  | "account.register-failed"
   /** Registration password prompt returned empty. */
   | "account.password-required"
   /** Registration password confirmation did not match. */

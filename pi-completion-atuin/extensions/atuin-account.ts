@@ -37,10 +37,10 @@ import {
   type AtuinLogoutResult,
 } from "../shared/account/logout";
 import {
-  runLegacyRegister,
-  type LegacyRegisterOptions,
-  type LegacyRegisterResult,
-} from "../shared/account/register";
+  runRegister,
+  type RegisterOptions,
+  type RegisterResult,
+} from "../shared/account/register-dispatch";
 import {
   createNodeLoginDeps,
   createNodeLogoutDeps,
@@ -410,11 +410,12 @@ export interface AtuinAccountExtensionDependencies {
     deps: AtuinLoginDeps,
     options: LoginOptions,
   ) => Promise<LoginResult>;
-  /** Registration orchestrator; defaults to the real `runLegacyRegister`. */
+  /** Registration orchestrator; defaults to the protocol-dispatching
+   *  `runRegister` (Hub browser sign-up / direct API, or legacy). */
   runRegister?: (
     deps: AtuinLoginDeps,
-    options: LegacyRegisterOptions,
-  ) => Promise<LegacyRegisterResult>;
+    options: RegisterOptions,
+  ) => Promise<RegisterResult>;
   /** Login dependency factory; defaults to `createNodeLoginDeps`. */
   createLoginDeps?: (input: NodeLoginDepsInput) => AtuinLoginDeps;
   /** State inspection for login/register/logout/key; defaults to direct
@@ -521,14 +522,16 @@ function loginResultMessage(result: LoginResult): string {
   );
 }
 
-function registerResultMessage(result: LegacyRegisterResult): string {
+function registerResultMessage(result: RegisterResult): string {
   const verified =
     result.keyVerified === "remote"
       ? "verified against remote data"
       : "remote verification unavailable (network) — sync may fail until connectivity returns";
   const configNote = result.configChanged ? "; config.toml updated" : "";
+  const methodNote =
+    result.protocol === "hub" ? ` via ${result.registerMethod}` : "";
   return (
-    `Registered on ${result.server} (${result.protocol}): ` +
+    `Registered on ${result.server} (${result.protocol}${methodNote}): ` +
     `key ${result.key}, ${verified}${configNote}`
   );
 }
@@ -612,7 +615,7 @@ async function runAtuinRegister(
     return;
   }
   const trimmed = args.trim();
-  const options: LegacyRegisterOptions =
+  const options: RegisterOptions =
     trimmed === "" ? {} : { addressArg: trimmed };
 
   try {
@@ -621,7 +624,7 @@ async function runAtuinRegister(
       prompts: createUiLoginPrompts(ctx),
       inspectState: accountStateInspector(ctx, dependencies, backend),
     });
-    const result = await (dependencies.runRegister ?? runLegacyRegister)(
+    const result = await (dependencies.runRegister ?? runRegister)(
       deps,
       options,
     );

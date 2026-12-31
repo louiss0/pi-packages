@@ -1,6 +1,6 @@
 /**
  * Production dependency wiring for the account flows (`runLogin`,
- * `runLegacyRegister`, `runAtuinLogout`): real filesystem, real
+ * `runRegister`, `runAtuinLogout`): real filesystem, real
  * `node:sqlite` handles, global `fetch`, and the one-time backup writer.
  * Prompt and inspection surfaces stay injectable because they depend on the
  * calling extension context.
