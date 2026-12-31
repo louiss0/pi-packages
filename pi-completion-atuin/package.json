@@ -43,6 +43,7 @@
     "@stablelib/base64": "catalog:",
     "@stablelib/blake2b": "catalog:",
     "@stablelib/xchacha20": "catalog:",
+    "fzf": "catalog:",
     "paseto-ts": "catalog:",
     "rregex": "catalog:",
     "smol-toml": "catalog:"

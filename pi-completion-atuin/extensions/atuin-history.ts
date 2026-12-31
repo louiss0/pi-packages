@@ -13,6 +13,10 @@ import {
 } from "../shared/history/recorder";
 import { ATUIN_EXTENSION_SETTING_DEFINITIONS } from "../shared/settings";
 import { EXTENSION_NAME } from "../shared/state/types";
+import {
+  createAtuinHistoryPickerController,
+  type AtuinHistoryPickerDependencies,
+} from "./history-picker";
 
 /** DI seam so entrypoint tests never touch the host or the filesystem. */
 export interface AtuinHistoryExtensionDependencies {
@@ -22,6 +26,8 @@ export interface AtuinHistoryExtensionDependencies {
   createRecorder?: (input: { deps: HistoryRecorderDeps }) => HistoryRecorder;
   /** Pi's local bash backend; injectable for tests. */
   createOperations?: () => BashOperations;
+  /** `alt+h` picker seams (settings reader, service factory, overlay). */
+  picker?: AtuinHistoryPickerDependencies;
 }
 
 interface ActiveSession {
@@ -50,6 +56,15 @@ export default function piAtuinHistory(
   pi.events.emit("pi-extension-settings:register", {
     name: EXTENSION_NAME,
     settings: [...ATUIN_EXTENSION_SETTING_DEFINITIONS] as SettingDefinition[],
+  });
+
+  const pickerController = createAtuinHistoryPickerController(
+    dependencies.picker ?? {},
+  );
+
+  pi.registerShortcut("alt+h", {
+    description: "Search Atuin shell history",
+    handler: (ctx) => pickerController.open(ctx),
   });
 
   let active: ActiveSession | undefined;
@@ -84,6 +99,7 @@ export default function piAtuinHistory(
   });
 
   pi.on("session_shutdown", () => {
+    pickerController.close();
     active?.recorder.close();
     active = undefined;
   });
