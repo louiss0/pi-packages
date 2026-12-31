@@ -52,6 +52,7 @@ function encryptedRecordJson(key: AtuinKey) {
 function clientWith(overrides: Partial<LegacySyncClient>): LegacySyncClient {
   return {
     login: async () => ({ session: "s" }),
+    changePassword: async () => undefined,
     register: async () => ({ session: "s" }),
     recordStatus: async () => ({ hosts: {} }),
     recordNext: async () => [],

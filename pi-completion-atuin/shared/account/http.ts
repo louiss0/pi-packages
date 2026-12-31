@@ -5,6 +5,9 @@
  *
  * - `POST {sync_address}/login` — legacy username/password login (root-level
  *   route, not under `/api/v0/`).
+ * - `PATCH {sync_address}/account/password` — legacy password change
+ *   (`LegacyAuthClient::change_password` upstream; session-token auth, no
+ *   TOTP support).
  * - `GET {sync_address}/api/v0/record` — remote record index used by key
  *   verification.
  * - `GET {sync_address}/api/v0/record/next?host&tag&start&count` — one page
@@ -62,6 +65,17 @@ export interface LegacySyncClientOptions {
 
 export interface LegacySyncClient {
   login(username: string, password: string): Promise<{ session: string }>;
+  /**
+   * `PATCH {sync_address}/account/password` — legacy password change,
+   * mirroring `LegacyAuthClient::change_password` upstream. The legacy
+   * protocol has no TOTP support: the request never carries `totp_code`
+   * and the outcome is a bare status match — upstream does not run
+   * `ensure_version` or `handle_resp_error` on this endpoint.
+   */
+  changePassword(
+    sessionToken: string,
+    input: { currentPassword: string; newPassword: string },
+  ): Promise<void>;
   /**
    * Legacy registration, mirroring upstream `api_client::register`:
    * `GET /user/{username}` first (a success means the name is taken), then
@@ -168,7 +182,7 @@ export function createLegacySyncClient(
 
   /** Transport + version headers only; the caller decides on status handling. */
   async function send(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PATCH",
     url: string,
     init: { headers?: Record<string, string>; body?: string } = {},
   ): Promise<HttpResponse> {
@@ -196,7 +210,7 @@ export function createLegacySyncClient(
   }
 
   async function request(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PATCH",
     url: string,
     init: { headers?: Record<string, string>; body?: string } = {},
   ): Promise<HttpResponse> {
@@ -261,6 +275,40 @@ export function createLegacySyncClient(
         );
       }
       return { session: parsed.session };
+    },
+
+    async changePassword(sessionToken, input) {
+      const url = appendUrlPath(syncAddress, "account/password");
+      const response = await send("PATCH", url, {
+        headers: {
+          authorization: `Token ${sessionToken}`,
+          "content-type": "application/json",
+        },
+        // `totp_code` is omitted entirely: legacy servers have no 2FA
+        // support (upstream serializes `None` with skip_serializing_if).
+        body: JSON.stringify({
+          current_password: input.currentPassword,
+          new_password: input.newPassword,
+        }),
+      });
+
+      // Upstream `LegacyAuthClient::change_password` matches bare status
+      // codes — no version check, no error-body parsing.
+      if (response.status === 200) return;
+      if (response.status === 401) {
+        throw accountError(
+          "account.auth-failed",
+          "current password is incorrect",
+        );
+      }
+      if (response.status === 403) {
+        throw accountError("account.auth-failed", "invalid login details");
+      }
+      throw accountError(
+        "account.http",
+        `password change failed: the server at ${syncAddress} returned ` +
+          `status ${response.status}`,
+      );
     },
 
     async recordStatus(sessionToken) {

@@ -7,7 +7,9 @@
  *
  * - `hubEndpoint` — the Hub auth/account API: `POST /auth/cli/code`,
  *   `POST /auth/cli/verify?code=…` (browser sign-in), `GET /api/v0/me`
- *   (API-token verification). For official origins this is always
+ *   (API-token verification), `POST /api/v0/login` + `POST /api/v0/register`
+ *   + `PATCH /api/v0/account/password` (password sign-in, registration,
+ *   and change). For official origins this is always
  *   `https://hub.atuin.sh`; for a self-hosted Hub it is the configured
  *   `sync_address` (`Settings::hub_endpoint`).
  * - `syncAddress` — the record-sync API used by remote key verification:
@@ -92,6 +94,16 @@ export type HubPasswordLoginResult =
     }
   | { status: "two-factor-required" };
 
+/**
+ * Outcome of `PATCH /api/v0/account/password`. A `2fa_required` challenge
+ * resolves to `{status: "two-factor-required"}` so the caller can prompt
+ * for a TOTP code and retry; every other outcome is success or a thrown
+ * `AtuinAccountError` (upstream `MutateResponse`).
+ */
+export type HubPasswordChangeResult =
+  | { status: "success" }
+  | { status: "two-factor-required" };
+
 export interface HubClientOptions {
   /** Hub auth/account API base (`hub_endpoint()` upstream). */
   hubEndpoint: string;
@@ -143,6 +155,22 @@ export interface HubClient {
     email: string;
     password: string;
   }): Promise<HubSessionCredentials>;
+  /**
+   * `PATCH /api/v0/account/password` on `hubEndpoint` — Hub password
+   * change, mirroring `HubAuthClient::change_password` upstream.
+   * `token` must be an `atapi_`-prefixed Hub session token; other tokens
+   * are rejected before any request is sent. A `2fa_required` challenge
+   * resolves to `{status: "two-factor-required"}` for the caller to
+   * answer and retry; other failures throw `AtuinAccountError`.
+   */
+  changePassword(
+    token: string,
+    input: {
+      currentPassword: string;
+      newPassword: string;
+      totpCode?: string;
+    },
+  ): Promise<HubPasswordChangeResult>;
   /** `GET /api/v0/record` on `syncAddress` with Bearer auth. */
   recordStatus(token: string): Promise<unknown>;
   /** `GET /api/v0/record/next` on `syncAddress` with Bearer auth. */
@@ -285,7 +313,7 @@ export function createHubClient(options: HubClientOptions): HubClient {
   }
 
   async function hubRequest(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PATCH",
     url: string,
     init: { headers?: Record<string, string>; body?: string } = {},
   ): Promise<HttpResponse> {
@@ -494,6 +522,67 @@ export function createHubClient(options: HubClientOptions): HubClient {
       throw accountError(
         "account.register-failed",
         `Hub registration failed with status ${status}`,
+      );
+    },
+
+    async changePassword(token, input) {
+      // Upstream requires a Hub API token before sending anything; a
+      // legacy CLI session cannot drive this endpoint.
+      if (!isHubApiToken(token)) {
+        throw accountError(
+          "account.auth-failed",
+          "the stored session is not an Atuin Hub API token — run /atuin:login to re-authenticate",
+        );
+      }
+
+      const url = appendUrlPath(hubEndpoint, "api/v0/account/password");
+      const body: Record<string, unknown> = {
+        current_password: input.currentPassword,
+        new_password: input.newPassword,
+      };
+      // Upstream skips serializing `totp_code` when absent.
+      if (input.totpCode !== undefined) {
+        body["totp_code"] = input.totpCode;
+      }
+
+      const response = await hubRequest("PATCH", url, {
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      });
+      const status = response.status;
+
+      if (status >= 200 && status < 300) {
+        return { status: "success" };
+      }
+
+      // Upstream `HubAuthClient::change_password`: a HubErrorResponse
+      // body (`reason` required) drives the coded outcomes; without one
+      // the bare status decides.
+      const err = await hubErrorBody(response);
+      if (err !== undefined) {
+        if (err.code === "2fa_required") {
+          return { status: "two-factor-required" };
+        }
+        if (err.code === "invalid_2fa_code") {
+          throw accountError("account.auth-failed", "invalid two-factor code");
+        }
+        throw accountError("account.auth-failed", err.reason);
+      }
+      if (status === 401) {
+        throw accountError(
+          "account.auth-failed",
+          "current password is incorrect",
+        );
+      }
+      if (status === 403) {
+        throw accountError("account.auth-failed", "invalid login details");
+      }
+      throw accountError(
+        "account.auth-failed",
+        `Hub password change failed with status ${status}`,
       );
     },
 

@@ -850,3 +850,106 @@ describe("/atuin:key", () => {
     expect(settled).toBe(true);
   });
 });
+
+describe("/atuin:password", () => {
+  const passwordResult = {
+    server: "sync.example.com",
+    protocol: "hub",
+  } as const;
+
+  it("registers the atuin:password command", () => {
+    const pi = makeExtensionApi();
+    piAtuinAccount(pi);
+    const registerCommand = pi.registerCommand as ReturnType<typeof vi.fn>;
+    expect(registerCommand).toHaveBeenCalledWith(
+      "atuin:password",
+      expect.objectContaining({ description: expect.any(String) }),
+    );
+  });
+
+  it("refuses to run without a UI surface", async () => {
+    const runPasswordChange = vi.fn();
+    const command = registerAndGetHandler(
+      { readSetting: () => "auto", runPasswordChange },
+      "atuin:password",
+    );
+    const ctx = makeCommandContext({ hasUI: false });
+    await command.handler("", ctx);
+    expect(runPasswordChange).not.toHaveBeenCalled();
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("interactive"),
+      "error",
+    );
+  });
+
+  it("runs the orchestrator with wired deps and notifies the result", async () => {
+    let capturedDeps: AtuinLoginDeps | undefined;
+    const runPasswordChange = vi.fn(async (deps: AtuinLoginDeps) => {
+      capturedDeps = deps;
+      return passwordResult;
+    });
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runPasswordChange,
+        createLoginDeps: (input) => input as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:password",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("", ctx);
+
+    expect(runPasswordChange).toHaveBeenCalledOnce();
+    expect(capturedDeps).toBeDefined();
+    // inspectState resolves through the shared inspector seam.
+    expect(capturedDeps!.inspectState()).toEqual(baseSnapshot());
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("sync.example.com"),
+      "info",
+    );
+    // The success message never carries secret material.
+    for (const call of (ctx.ui.notify as ReturnType<typeof vi.fn>).mock.calls) {
+      expect(String(call[0])).not.toMatch(/password\s*[:=]/i);
+    }
+  });
+
+  it("maps AtuinAccountError to a notification and swallows it", async () => {
+    const runPasswordChange = vi.fn(async () => {
+      throw accountError("account.daemon-active", "daemon is running");
+    });
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runPasswordChange,
+        createLoginDeps: () => ({}) as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:password",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("", ctx);
+    expect(ctx.ui.notify).toHaveBeenCalledWith("daemon is running", "error");
+  });
+
+  it("reports cancellation at info level", async () => {
+    const runPasswordChange = vi.fn(async () => {
+      throw accountError("account.cancelled", "password change cancelled");
+    });
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runPasswordChange,
+        createLoginDeps: () => ({}) as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:password",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("", ctx);
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      "password change cancelled",
+      "info",
+    );
+  });
+});

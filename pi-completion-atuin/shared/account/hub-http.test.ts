@@ -422,3 +422,165 @@ describe("registerAccount", () => {
     ).rejects.toMatchObject({ code: "account.register-failed" });
   });
 });
+
+describe("changePassword", () => {
+  it("PATCHes /api/v0/account/password on the hub endpoint with Bearer auth", async () => {
+    const { fetch, calls } = makeFetch(() => jsonResponse(200, {}));
+    const client = clientWith(fetch);
+
+    await expect(
+      client.changePassword("atapi_tok", {
+        currentPassword: "old-pw",
+        newPassword: "new-pw",
+      }),
+    ).resolves.toEqual({ status: "success" });
+
+    expect(calls).toHaveLength(1);
+    const call = calls[0]!;
+    expect(call.url).toBe("https://hub.example.com/api/v0/account/password");
+    expect(call.method).toBe("PATCH");
+    expect(call.headers["authorization"]).toBe("Bearer atapi_tok");
+    const body = JSON.parse(call.body ?? "{}") as Record<string, unknown>;
+    expect(body).toEqual({
+      current_password: "old-pw",
+      new_password: "new-pw",
+    });
+    expect(body).not.toHaveProperty("totp_code");
+  });
+
+  it("includes totp_code when a challenge answer is supplied", async () => {
+    const { fetch, calls } = makeFetch(() => jsonResponse(200, {}));
+    const client = clientWith(fetch);
+
+    await client.changePassword("atapi_tok", {
+      currentPassword: "old-pw",
+      newPassword: "new-pw",
+      totpCode: "123456",
+    });
+
+    expect(JSON.parse(calls[0]!.body ?? "{}")).toEqual({
+      current_password: "old-pw",
+      new_password: "new-pw",
+      totp_code: "123456",
+    });
+  });
+
+  it("returns two-factor-required on a coded 2fa_required response", async () => {
+    const { fetch } = makeFetch(() =>
+      jsonResponse(403, {
+        reason: "two-factor authentication required",
+        code: "2fa_required",
+      }),
+    );
+    const client = clientWith(fetch);
+    await expect(
+      client.changePassword("atapi_tok", {
+        currentPassword: "old",
+        newPassword: "new",
+      }),
+    ).resolves.toEqual({ status: "two-factor-required" });
+  });
+
+  it("fails with auth-failed on invalid_2fa_code", async () => {
+    const { fetch } = makeFetch(() =>
+      jsonResponse(403, {
+        reason: "the code is wrong",
+        code: "invalid_2fa_code",
+      }),
+    );
+    const client = clientWith(fetch);
+    await expect(
+      client.changePassword("atapi_tok", {
+        currentPassword: "old",
+        newPassword: "new",
+        totpCode: "000000",
+      }),
+    ).rejects.toMatchObject({
+      code: "account.auth-failed",
+      message: expect.stringContaining("two-factor"),
+    });
+  });
+
+  it("surfaces the Hub reason on other coded errors", async () => {
+    const { fetch } = makeFetch(() =>
+      jsonResponse(400, { reason: "new password is too weak" }),
+    );
+    const client = clientWith(fetch);
+    await expect(
+      client.changePassword("atapi_tok", {
+        currentPassword: "old",
+        newPassword: "new",
+      }),
+    ).rejects.toMatchObject({
+      code: "account.auth-failed",
+      message: "new password is too weak",
+    });
+  });
+
+  it("maps a bare 401 to a wrong-current-password failure", async () => {
+    const { fetch } = makeFetch(() => jsonResponse(401, {}));
+    const client = clientWith(fetch);
+    await expect(
+      client.changePassword("atapi_tok", {
+        currentPassword: "old",
+        newPassword: "new",
+      }),
+    ).rejects.toMatchObject({
+      code: "account.auth-failed",
+      message: expect.stringContaining("current password is incorrect"),
+    });
+  });
+
+  it("maps a bare 403 to invalid login details", async () => {
+    const { fetch } = makeFetch(() => jsonResponse(403, {}));
+    const client = clientWith(fetch);
+    await expect(
+      client.changePassword("atapi_tok", {
+        currentPassword: "old",
+        newPassword: "new",
+      }),
+    ).rejects.toMatchObject({
+      code: "account.auth-failed",
+      message: expect.stringContaining("invalid login details"),
+    });
+  });
+
+  it("maps other statuses without an error body to a status failure", async () => {
+    const { fetch } = makeFetch(() => jsonResponse(500, {}));
+    const client = clientWith(fetch);
+    await expect(
+      client.changePassword("atapi_tok", {
+        currentPassword: "old",
+        newPassword: "new",
+      }),
+    ).rejects.toMatchObject({
+      code: "account.auth-failed",
+      message: expect.stringContaining("500"),
+    });
+  });
+
+  it("rejects a non-atapi token without any request", async () => {
+    const { fetch, calls } = makeFetch(() => jsonResponse(200, {}));
+    const client = clientWith(fetch);
+    await expect(
+      client.changePassword("cli-sess", {
+        currentPassword: "old",
+        newPassword: "new",
+      }),
+    ).rejects.toMatchObject({ code: "account.auth-failed" });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("wraps transport failures as account.http", async () => {
+    const failing: HttpFetch = async () => {
+      throw new Error("connection reset");
+    };
+    const client = clientWith(failing);
+    await expect(
+      client.changePassword("atapi_tok", {
+        currentPassword: "old",
+        newPassword: "new",
+      }),
+    ).rejects.toMatchObject({ code: "account.http" });
+  });
+});
