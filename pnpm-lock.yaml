@@ -69,6 +69,9 @@ catalogs:
     eslint:
       specifier: ^10.16.0
       version: 10.16.0
+    fzf:
+      specifier: ^0.5.2
+      version: 0.5.2
     jiti:
       specifier: ^2.7.0
       version: 2.7.0
@@ -331,6 +334,9 @@ importers:
       '@stablelib/xchacha20':
         specifier: 'catalog:'
         version: 2.0.1
+      fzf:
+        specifier: 'catalog:'
+        version: 0.5.2
       paseto-ts:
         specifier: 'catalog:'
         version: 2.0.8
@@ -3695,6 +3701,9 @@ packages:
 
   function-bind@1.1.2:
     resolution: {integrity: sha512-7XHNxH7qX9xG5mIwxkhumTox/MIRNcOgDrxWsMt2pAr23WHp6MrRlN7FBSFpCpr+oVO0F744iUgR82nJMfG2SA==}
+
+  fzf@0.5.2:
+    resolution: {integrity: sha512-Tt4kuxLXFKHy8KT40zwsUPUkg1CrsgY25FxA2U/j/0WgEDCk3ddc/zLTCCcbSHX9FcKtLuVaDGtGE/STWC+j3Q==}
 
   gaxios@7.1.5:
     resolution: {integrity: sha512-5FZy72Rh8LhtjmvDrKkI+lVhrsQrVKVsItxMoDm5mNQE+xR0WVIIs+jzPSJgBvKVsLi24fZhXJIsNI0bihDzFg==}
@@ -8931,6 +8940,8 @@ snapshots:
     optional: true
 
   function-bind@1.1.2: {}
+
+  fzf@0.5.2: {}
 
   gaxios@7.1.5(supports-color@7.2.0):
     dependencies:

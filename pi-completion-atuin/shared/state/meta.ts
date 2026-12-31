@@ -259,6 +259,27 @@ export function saveSessionToken(db: MetaDb, token: string): void {
   });
 }
 
+/**
+ * Mirror `MetaStore::save_hub_session`: store the Hub API token in the
+ * `hub_session` slot, record `userId` in `hub_user_id` (deleting it when the
+ * Hub did not say whose the token is), and re-enable sync — atomically.
+ */
+export function saveHubSessionToken(
+  db: MetaDb,
+  token: string,
+  userId: string | undefined,
+): void {
+  db.transaction(() => {
+    db.set(META_KEY_HUB_SESSION, token);
+    if (userId === undefined) {
+      db.del(META_KEY_HUB_USER_ID);
+    } else {
+      db.set(META_KEY_HUB_USER_ID, userId);
+    }
+    db.del(META_KEY_SYNC_TURNED_OFF);
+  });
+}
+
 /** Mirror `MetaStore::delete_session` + `delete_hub_session` (rollback). */
 export function deleteSessions(db: MetaDb): void {
   db.transaction(() => {
