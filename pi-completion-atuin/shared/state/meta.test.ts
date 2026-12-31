@@ -230,3 +230,28 @@ describe("session helpers", () => {
     }
   });
 });
+
+describe("sync time (last_sync_time)", () => {
+  it("lastSyncTimeMs is epoch when unset and tracks saveSyncTime", async () => {
+    const { lastSyncTimeMs, saveSyncTime, KEY_LAST_SYNC } = await import(
+      "./meta"
+    );
+    const db = open();
+    try {
+      expect(lastSyncTimeMs(db)).toBe(0);
+      const now = new Date("2025-06-01T12:00:00.123Z");
+      saveSyncTime(db, now);
+      expect(lastSyncTimeMs(db)).toBe(now.getTime());
+      expect(db.get(KEY_LAST_SYNC)).toBe(now.toISOString());
+    } finally {
+      db.close();
+    }
+  });
+
+  it("parseRfc3339Ms handles fractional seconds and rejects garbage", async () => {
+    const { parseRfc3339Ms } = await import("./meta");
+    expect(parseRfc3339Ms("2025-01-01T00:00:00Z")).toBe(1_735_689_600_000);
+    expect(parseRfc3339Ms("2025-01-01T00:00:00.5Z")).toBe(1_735_689_600_500);
+    expect(parseRfc3339Ms("not a date")).toBeUndefined();
+  });
+});

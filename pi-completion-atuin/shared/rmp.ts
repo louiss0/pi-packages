@@ -271,3 +271,221 @@ export class RmpWriter {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// Decoder (upstream `atuin_common::rmp::decode` subset)
+// ---------------------------------------------------------------------------
+
+/** Decode failure — malformed msgpack or truncated input. */
+export class RmpReadError extends Error {
+  constructor(message: string) {
+    super(`invalid msgpack data: ${message}`);
+    this.name = "RmpReadError";
+  }
+}
+
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+
+/**
+ * Minimal msgpack reader for the Atuin record decode path. Integer reads
+ * accept every int marker (rmp decode resolves the numeric value regardless
+ * of width); `str`/`bin`/`array`/`nil` mirror the encode markers above.
+ */
+export class RmpReader {
+  private offset = 0;
+
+  constructor(private readonly bytes: Uint8Array) {}
+
+  /** Bytes not yet consumed. */
+  get remaining(): number {
+    return this.bytes.length - this.offset;
+  }
+
+  /** True when every byte has been consumed. */
+  get atEnd(): boolean {
+    return this.offset >= this.bytes.length;
+  }
+
+  private byte(): number {
+    if (this.offset >= this.bytes.length) {
+      throw new RmpReadError("unexpected end of input");
+    }
+    return this.bytes[this.offset++] as number;
+  }
+
+  private take(count: number): Uint8Array {
+    if (count < 0 || this.offset + count > this.bytes.length) {
+      throw new RmpReadError("unexpected end of input");
+    }
+    const out = this.bytes.subarray(this.offset, this.offset + count);
+    this.offset += count;
+    return out;
+  }
+
+  private uN(width: number): bigint {
+    const slice = this.take(width);
+    let value = 0n;
+    for (const byte of slice) value = (value << 8n) | BigInt(byte);
+    return value;
+  }
+
+  private iN(width: number): bigint {
+    const slice = this.take(width);
+    let value = 0n;
+    for (const byte of slice) value = (value << 8n) | BigInt(byte);
+    const bits = BigInt(width * 8);
+    if (value >= 1n << (bits - 1n)) value -= 1n << bits;
+    return value;
+  }
+
+  /**
+   * Any integer marker -> bigint (fixpos/fixneg/u8..u64/i8..i64). Mirrors
+   * rmp decode resolving the numeric value regardless of marker width.
+   */
+  readInt(): bigint {
+    const marker = this.byte();
+    if (marker <= MARKER.fixPosMax) return BigInt(marker);
+    if (marker >= MARKER.fixNegBase) return BigInt(marker) - 256n;
+    switch (marker) {
+      case MARKER.u8:
+        return this.uN(1);
+      case MARKER.u16:
+        return this.uN(2);
+      case MARKER.u32:
+        return this.uN(4);
+      case MARKER.u64:
+        return this.uN(8);
+      case MARKER.i8:
+        return this.iN(1);
+      case MARKER.i16:
+        return this.iN(2);
+      case MARKER.i32:
+        return this.iN(4);
+      case MARKER.i64:
+        return this.iN(8);
+      default:
+        throw new RmpReadError(
+          `expected an integer marker, got 0x${marker.toString(16)}`,
+        );
+    }
+  }
+
+  /** Unsigned integer marker -> bigint; rejects signed/other markers. */
+  readUint(): bigint {
+    const marker = this.bytes[this.offset];
+    if (marker === undefined) {
+      throw new RmpReadError("unexpected end of input");
+    }
+    if (marker <= MARKER.fixPosMax) return BigInt(marker);
+    if (marker >= MARKER.u8 && marker <= MARKER.u64) {
+      return this.readInt();
+    }
+    throw new RmpReadError(
+      `expected an unsigned integer, got 0x${marker.toString(16)}`,
+    );
+  }
+
+  /** Length of the next str/bin/array element without consuming payload. */
+  private lengthOf(marker: number): number {
+    switch (marker) {
+      case MARKER.bin8:
+      case MARKER.str8:
+        return this.byte();
+      case MARKER.bin16:
+      case MARKER.str16: {
+        const v = this.uN(2);
+        if (v > BigInt(Number.MAX_SAFE_INTEGER)) {
+          throw new RmpReadError("length out of range");
+        }
+        return Number(v);
+      }
+      case MARKER.bin32:
+      case MARKER.str32: {
+        const v = this.uN(4);
+        if (v > BigInt(Number.MAX_SAFE_INTEGER)) {
+          throw new RmpReadError("length out of range");
+        }
+        return Number(v);
+      }
+      case MARKER.array16: {
+        const v = this.uN(2);
+        if (v > BigInt(Number.MAX_SAFE_INTEGER)) {
+          throw new RmpReadError("array length out of range");
+        }
+        return Number(v);
+      }
+      case MARKER.array32: {
+        const v = this.uN(4);
+        if (v > BigInt(Number.MAX_SAFE_INTEGER)) {
+          throw new RmpReadError("array length out of range");
+        }
+        return Number(v);
+      }
+      default:
+        throw new RmpReadError(`unexpected marker 0x${marker.toString(16)}`);
+    }
+  }
+
+  /** rmp `read_str`: fixstr/str8/str16/str32 -> UTF-8 string. */
+  readStr(): string {
+    const marker = this.byte();
+    let len: number;
+    if (marker >= MARKER.fixStrBase && marker <= 0xbf) {
+      len = marker - MARKER.fixStrBase;
+    } else if (
+      marker === MARKER.str8 ||
+      marker === MARKER.str16 ||
+      marker === MARKER.str32
+    ) {
+      len = this.lengthOf(marker);
+    } else {
+      throw new RmpReadError(`expected a string, got 0x${marker.toString(16)}`);
+    }
+    const raw = this.take(len);
+    try {
+      return utf8Decoder.decode(raw);
+    } catch {
+      throw new RmpReadError("string is not valid UTF-8");
+    }
+  }
+
+  /** rmp `read_bin`/`read_bin_len`: bin8/16/32 -> raw bytes. */
+  readBin(): Uint8Array {
+    const marker = this.byte();
+    if (
+      marker !== MARKER.bin8 &&
+      marker !== MARKER.bin16 &&
+      marker !== MARKER.bin32
+    ) {
+      throw new RmpReadError(
+        `expected binary data, got 0x${marker.toString(16)}`,
+      );
+    }
+    const len = this.lengthOf(marker);
+    return this.take(len);
+  }
+
+  /** rmp `read_array_len`: fixarray/array16/array32 -> element count. */
+  readArrayLen(): number {
+    const marker = this.byte();
+    if (marker >= MARKER.fixArrayBase && marker <= 0x9f) {
+      return marker - MARKER.fixArrayBase;
+    }
+    if (marker === MARKER.array16 || marker === MARKER.array32) {
+      return this.lengthOf(marker);
+    }
+    throw new RmpReadError(`expected an array, got 0x${marker.toString(16)}`);
+  }
+
+  /** True when the next marker is `nil` (`0xc0`); consumes it when `take`. */
+  peekNil(): boolean {
+    return this.bytes[this.offset] === MARKER.nil;
+  }
+
+  /** Consume a `nil` marker; throws when the next element is not nil. */
+  readNil(): void {
+    if (this.byte() !== MARKER.nil) {
+      throw new RmpReadError("expected nil");
+    }
+  }
+}

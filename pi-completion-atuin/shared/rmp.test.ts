@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { RmpWriter } from "./rmp";
+import { RmpReader, RmpReadError, RmpWriter } from "./rmp";
 
 function hex(bytes: Uint8Array): string {
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join(" ");
@@ -124,5 +124,45 @@ describe("RmpWriter.str/bin/arrayLen/nil", () => {
     const w2 = new RmpWriter();
     w2.optional(5, (writer, v: number) => writer.u64(BigInt(v)));
     expect(hex(w2.toBytes())).toBe("cf 00 00 00 00 00 00 00 05");
+  });
+});
+
+describe("RmpReader", () => {
+  it("reads ints across marker widths", () => {
+    const w = new RmpWriter();
+    w.u8(7).u64(300n).sint(-3n);
+    const r = new RmpReader(w.toBytes());
+    expect(r.readUint()).toBe(7n);
+    expect(r.readInt()).toBe(300n);
+    expect(r.readInt()).toBe(-3n);
+    expect(r.atEnd).toBe(true);
+  });
+
+  it("reads str/bin/arrayLen/nil and tracks remaining", () => {
+    const w = new RmpWriter();
+    w.str("hello")
+      .bin(new Uint8Array([1, 2]))
+      .arrayLen(3)
+      .nil();
+    const bytes = w.toBytes();
+    const r = new RmpReader(bytes);
+    expect(r.readStr()).toBe("hello");
+    expect([...r.readBin()]).toEqual([1, 2]);
+    expect(r.readArrayLen()).toBe(3);
+    expect(r.peekNil()).toBe(true);
+    r.readNil();
+    expect(r.atEnd).toBe(true);
+    expect(r.remaining).toBe(0);
+  });
+
+  it("throws RmpReadError on truncation and wrong markers", () => {
+    expect(() =>
+      new RmpReader(new Uint8Array([0xd9, 5, 65])).readStr(),
+    ).toThrow(RmpReadError);
+    const r = new RmpReader(new RmpWriter().str("x").toBytes());
+    expect(() => r.readBin()).toThrow(RmpReadError);
+    expect(() => new RmpReader(new Uint8Array([])).readUint()).toThrow(
+      RmpReadError,
+    );
   });
 });

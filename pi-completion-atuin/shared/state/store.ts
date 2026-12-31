@@ -128,7 +128,9 @@ export function verifyPinnedSchema(
   for (const row of migrationRows) {
     const version = asVersion(row["version"]);
     const success = row["success"];
-    if (success !== 1 && success !== true) {
+    // `1n` covers connections opened with `readBigInts` (the sync service's
+    // shared opener); `1`/`true` cover the default node:sqlite decoding.
+    if (success !== 1 && success !== true && success !== 1n) {
       return {
         state: "incompatible",
         mismatch: "failed-migration",

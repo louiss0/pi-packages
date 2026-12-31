@@ -89,6 +89,15 @@ export interface HistoryWriteStore {
    * conflicts on `id` or `unique(timestamp, cwd, command)` are ignored.
    */
   insertOrIgnore(row: HistoryWriteRow): void;
+  /**
+   * Upstream `Database::delete_rows`: hard-delete the rows with these ids
+   * (`delete from history where id in (...)`) in one transaction, chunked
+   * under the bind-parameter limit. Missing ids are ignored; this is how
+   * `HistoryRecord::Delete` tombstones remove plaintext rows.
+   */
+  deleteRows(ids: readonly string[]): void;
+  /** Run `fn` inside a transaction; rolls back on throw. */
+  transaction<T>(fn: () => T): T;
   close(): void;
 }
 
@@ -218,6 +227,10 @@ const INSERT_SQL = `INSERT OR IGNORE INTO history(
   deleted_at, shell, author_kind
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
+// `delete from history where id in (...)` binds one parameter per id; keep
+// each statement well under SQLITE_MAX_VARIABLE_NUMBER's floor (999).
+const DELETE_IDS_PER_STATEMENT = 500;
+
 function wrapHistoryWriteStore(db: SqliteDatabase): HistoryWriteStore {
   const insertStmt = db.prepare(INSERT_SQL);
   return {
@@ -237,6 +250,46 @@ function wrapHistoryWriteStore(db: SqliteDatabase): HistoryWriteStore {
         row.shell ?? null,
         row.authorKind === undefined ? null : BigInt(row.authorKind),
       );
+    },
+    deleteRows(ids) {
+      if (ids.length === 0) return;
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        for (
+          let offset = 0;
+          offset < ids.length;
+          offset += DELETE_IDS_PER_STATEMENT
+        ) {
+          const chunk = ids.slice(offset, offset + DELETE_IDS_PER_STATEMENT);
+          const placeholders = chunk.map(() => "?").join(", ");
+          db.prepare(`DELETE FROM history WHERE id IN (${placeholders})`).run(
+            ...chunk,
+          );
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // The transaction is already gone; surface the original error.
+        }
+        throw error;
+      }
+    },
+    transaction<T>(fn: () => T): T {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const result = fn();
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // The transaction is already gone; surface the original error.
+        }
+        throw error;
+      }
     },
     close() {
       db.close();

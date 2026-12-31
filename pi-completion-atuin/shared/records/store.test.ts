@@ -350,3 +350,14 @@ describe("RecordsStore.pushBatchRows", () => {
     expect(s.next(SERIES, 0, 20).map((r) => r.idx)).toEqual([0]);
   });
 });
+
+describe("get", () => {
+  it("returns the stored record by id and undefined for unknown ids", () => {
+    const s = open();
+    s.pushUnique(row("aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa", 0));
+    const found = s.get("aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa");
+    expect(found?.tag).toBe("history");
+    expect(found?.idx).toBe(0);
+    expect(s.get("bbbbbbbb-bbbb-7bbb-8bbb-bbbbbbbbbbbb")).toBeUndefined();
+  });
+});

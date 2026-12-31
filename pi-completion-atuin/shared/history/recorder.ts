@@ -51,6 +51,10 @@ import {
 import { EXTENSION_NAME } from "../state/types";
 import { openRecordsStore, type RecordsStore } from "../records/store";
 import {
+  createPendingTrackingStore,
+  PendingHistoryRecords,
+} from "./materialize";
+import {
   AUTHOR_KIND_AGENT,
   AUTHOR_KIND_USER,
   HISTORY_RECORD_TAG,
@@ -396,6 +400,14 @@ export function createHistoryRecorder(
   }
   const filter = filterResult.filter;
 
+  // -- pending materialization worklist (crash-safe reconciliation) ---------
+  // Every appended history record id is tracked until its plaintext row is
+  // confirmed written; the sync service's startup reconciliation replays any
+  // ids left behind by a crash between the record-first and plaintext writes.
+  const pending = new PendingHistoryRecords(metaDb, (message) =>
+    deps.notify(`${EXTENSION_NAME}: ${message}`, "warning"),
+  );
+
   // -- lazy per-session state -------------------------------------------------
   let closed = false;
   let stores: LazyStores | undefined;
@@ -438,7 +450,10 @@ export function createHistoryRecorder(
 
   function ensureStores(): LazyStores {
     if (stores === undefined) {
-      const records = openRecordsStore(resolved.recordStorePath, storeDeps);
+      const records = createPendingTrackingStore(
+        openRecordsStore(resolved.recordStorePath, storeDeps),
+        pending,
+      );
       let history: HistoryWriteStore;
       try {
         history = openHistoryWriteStore(resolved.dbPath, storeDeps);
@@ -524,7 +539,7 @@ export function createHistoryRecorder(
   }
 
   /** Encrypt + append to `records.db` with `(host, tag, idx)` retry. */
-  function appendRecord(payload: Uint8Array, timestampNs: bigint): void {
+  function appendRecord(payload: Uint8Array, timestampNs: bigint): string {
     const { records } = ensureStores();
     const host = hostIdHyphenated();
     for (let attempt = 0; attempt < MAX_IDX_ATTEMPTS; attempt += 1) {
@@ -551,7 +566,7 @@ export function createHistoryRecorder(
           cek: packed.cek,
         })
       ) {
-        return;
+        return recordId;
       }
       // Lost the (host, tag, idx) race — recompute from the new tail.
     }
@@ -628,8 +643,12 @@ export function createHistoryRecorder(
 
       // Record-first: the encrypted records.db row is authoritative; the
       // plaintext history.db row is its materialization. A materialization
-      // failure leaves a recoverable record (reconciliation replays it).
-      appendRecord(serializeHistoryCreateRecord(fields), exec.endedAtNs);
+      // failure leaves a recoverable record — the pending worklist entry
+      // added by the tracking store lets reconciliation replay it.
+      const recordId = appendRecord(
+        serializeHistoryCreateRecord(fields),
+        exec.endedAtNs,
+      );
       history.insertOrIgnore({
         id: fields.id,
         timestampNs: fields.timestampNs,
@@ -644,6 +663,8 @@ export function createHistoryRecorder(
         shell: fields.shell,
         authorKind: fields.authorKind,
       });
+      // Plaintext confirmed — the record no longer needs reconciliation.
+      pending.remove([recordId]);
     } catch (error) {
       reporter({ kind: "error", detail: errorMessage(error) });
     }

@@ -141,3 +141,58 @@ describe("HistoryWriteStore.insertOrIgnore", () => {
     expect(rows.map((r) => r["command"])).toEqual(["git status", "ls"]);
   });
 });
+
+describe("deleteRows — upstream Database::delete_rows", () => {
+  it("removes plaintext rows by id and is a no-op for unknown ids", () => {
+    const s = open();
+    // Distinct commands: insertOrIgnore dedupes on the upstream unique
+    // tuple, not just the id.
+    s.insertOrIgnore(
+      row({ id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", command: "a" }),
+    );
+    s.insertOrIgnore(
+      row({ id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", command: "b" }),
+    );
+    s.insertOrIgnore(
+      row({ id: "cccccccccccccccccccccccccccccccc", command: "c" }),
+    );
+    s.deleteRows([
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dddddddddddddddddddddddddddddddd",
+    ]);
+    const remaining = selectAll(join(dir, "history.db")).map((r) => r["id"]);
+    expect(remaining).toEqual([
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "cccccccccccccccccccccccccccccccc",
+    ]);
+  });
+
+  it("chunks large id lists under the sqlite bind limit", () => {
+    const s = open();
+    const ids: string[] = [];
+    for (let i = 0; i < 600; i += 1) {
+      const id = i.toString(16).padStart(32, "0");
+      ids.push(id);
+      s.insertOrIgnore(row({ id }));
+    }
+    s.deleteRows(ids);
+    expect(selectAll(join(dir, "history.db"))).toHaveLength(0);
+  });
+});
+
+describe("transaction", () => {
+  it("commits on success and rolls back on throw", () => {
+    const s = open();
+    s.transaction(() => {
+      s.insertOrIgnore(row({ id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }));
+    });
+    expect(selectAll(join(dir, "history.db"))).toHaveLength(1);
+    expect(() =>
+      s.transaction(() => {
+        s.insertOrIgnore(row({ id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }));
+        throw new Error("boom");
+      }),
+    ).toThrow("boom");
+    expect(selectAll(join(dir, "history.db"))).toHaveLength(1);
+  });
+});

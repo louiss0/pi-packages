@@ -120,6 +120,11 @@ export interface RecordStatusIndex {
 
 export interface RecordsStore {
   /**
+   * Upstream `SqliteStore::get`: the record with this id, or `undefined`
+   * when absent. `id` is the hyphenated UUID text form.
+   */
+  get(id: string): StoredRecord | undefined;
+  /**
    * Highest `idx` in the `(host, tag)` series, or `undefined` when empty —
    * upstream `SqliteStore::last` reduced to its index.
    */
@@ -425,6 +430,11 @@ function storedRecordFromRow(row: Record<string, unknown>): StoredRecord {
 const PUSH_BATCH_ROWS_PER_INSERT = 100;
 
 function wrapRecordsStore(db: SqliteDatabase): RecordsStore {
+  const getStmt: SqliteStatement = db.prepare(
+    `SELECT id, idx, host, tag, timestamp, version, data, cek,
+            typeof(data) AS data_type, typeof(cek) AS cek_type
+     FROM store WHERE id = ? LIMIT 1`,
+  );
   const lastIdxStmt: SqliteStatement = db.prepare(
     "SELECT MAX(idx) AS max_idx FROM store WHERE host = ? AND tag = ?",
   );
@@ -459,6 +469,11 @@ function wrapRecordsStore(db: SqliteDatabase): RecordsStore {
   );
 
   return {
+    get(id) {
+      const row = getStmt.get?.(id);
+      return row === undefined ? undefined : storedRecordFromRow(row);
+    },
+
     lastIdx(host, tag) {
       const row = lastIdxStmt.get?.(host, tag);
       return asSafeIdx(row?.["max_idx"]);

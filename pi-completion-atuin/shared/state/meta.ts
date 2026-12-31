@@ -210,6 +210,46 @@ export const META_KEY_HUB_SESSION = "hub_session";
 export const META_KEY_HUB_USER_ID = "hub_user_id";
 /** Present when sync is disabled; a missing key means sync is enabled. */
 export const META_KEY_SYNC_TURNED_OFF = "sync_turned_off";
+/** Upstream `KEY_LAST_SYNC` — RFC 3339 timestamp of the last sync. */
+export const KEY_LAST_SYNC = "last_sync_time";
+
+/**
+ * Upstream `MetaStore::last_sync`: `last_sync_time` as epoch milliseconds.
+ * A missing or unparseable value maps to the Unix epoch (always due),
+ * matching upstream's `None -> UNIX_EPOCH` fallback.
+ */
+export function lastSyncTimeMs(db: MetaDb): number {
+  const raw = db.get(KEY_LAST_SYNC);
+  if (raw === undefined) return 0;
+  const parsed = parseRfc3339Ms(raw);
+  return parsed ?? 0;
+}
+
+/**
+ * Parse an RFC 3339 timestamp to epoch milliseconds. Tolerates the
+ * nanosecond fractions jiff `Timestamp` emits by truncating to milliseconds.
+ */
+export function parseRfc3339Ms(value: string): number | undefined {
+  const direct = Date.parse(value);
+  if (!Number.isNaN(direct)) return direct;
+  // Retry with the fractional second clamped to millisecond precision —
+  // some engines reject >3 fractional digits.
+  const normalized = value.replace(
+    /(\.\d{3})\d+(?=[zZ]|[+-]\d{2}:?\d{2}$)/,
+    "$1",
+  );
+  if (normalized === value) return undefined;
+  const retry = Date.parse(normalized);
+  return Number.isNaN(retry) ? undefined : retry;
+}
+
+/**
+ * Upstream `MetaStore::save_sync_time`: store `now` as an RFC 3339
+ * timestamp. `now` defaults to the current time.
+ */
+export function saveSyncTime(db: MetaDb, now: Date = new Date()): void {
+  db.set(KEY_LAST_SYNC, now.toISOString());
+}
 
 const AUTH_STATE_KEYS = [
   META_KEY_SESSION,

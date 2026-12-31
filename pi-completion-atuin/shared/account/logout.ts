@@ -23,6 +23,7 @@
  * producing a partial, misreported state.
  */
 
+import { PendingHistoryRecords } from "../history/materialize";
 import { AtuinAccountError, accountError } from "./errors";
 import {
   deleteSessions,
@@ -242,6 +243,13 @@ export async function runAtuinLogout(
         );
       }
       historyRowsDeleted = before;
+    }
+
+    // The plaintext projection was just reset — drop the pending
+    // materialization worklist too so reconciliation cannot resurrect rows
+    // logout removed. Encrypted records remain authoritative.
+    if (meta !== undefined) {
+      new PendingHistoryRecords(meta).clear();
     }
 
     const encryptionKeyEnvStillSet =

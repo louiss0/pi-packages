@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 
+import { RmpWriter } from "../rmp";
 import {
   AUTHOR_KIND_AGENT,
   AUTHOR_KIND_USER,
+  decodeHistoryEntry,
+  decodeHistoryRecord,
   encodeHistoryRecordV2,
   HISTORY_RECORD_TAG,
   HISTORY_RECORD_VERSION,
   serializeHistoryCreateRecord,
+  serializeHistoryDeleteRecord,
   type HistoryRecordFields,
 } from "./record";
 
@@ -246,5 +250,133 @@ describe("serializeHistoryCreateRecord", () => {
     const inner = r.bin();
     expect([...inner]).toEqual([...encodeHistoryRecordV2(FIELDS)]);
     expect(r.pos).toBe(r["bytes"].length);
+  });
+});
+
+describe("serializeHistoryDeleteRecord", () => {
+  it("encodes strict u8(1) + str(simple history id)", () => {
+    const bytes = serializeHistoryDeleteRecord(FIELDS.id);
+    const r = new Reader(bytes);
+    expect(r.u8Strict()).toBe(1);
+    expect(r.str()).toBe(FIELDS.id);
+    expect(r.pos).toBe(r["bytes"].length);
+  });
+});
+
+describe("decodeHistoryRecord", () => {
+  it("round-trips a V2 create record", () => {
+    const decoded = decodeHistoryRecord(
+      serializeHistoryCreateRecord(FIELDS),
+      "v2",
+    );
+    expect(decoded.kind).toBe("create");
+    if (decoded.kind !== "create") return;
+    expect(decoded.entry.id).toBe(FIELDS.id);
+    expect(decoded.entry.command).toBe("ls -la");
+    expect(decoded.entry.timestampNs).toBe(FIELDS.timestampNs);
+    expect(decoded.entry.durationNs).toBe(FIELDS.durationNs);
+    expect(decoded.entry.author).toBe("alice");
+    expect(decoded.entry.shell).toBe("bash");
+    expect(decoded.entry.authorKind).toBe(AUTHOR_KIND_USER);
+  });
+
+  it("round-trips a delete record", () => {
+    const decoded = decodeHistoryRecord(
+      serializeHistoryDeleteRecord(FIELDS.id),
+      "v2",
+    );
+    expect(decoded).toEqual({ kind: "delete", historyId: FIELDS.id });
+  });
+
+  it("rejects unknown record kinds and malformed ids", () => {
+    expect(() =>
+      decodeHistoryRecord(new Uint8Array([0xcc, 0x07]), "v2"),
+    ).toThrow(/unknown HistoryRecord type/);
+    const badId = new RmpWriter().u8(1).str("not-a-uuid").toBytes();
+    expect(() => decodeHistoryRecord(badId, "v2")).toThrow(/not a UUID/);
+  });
+});
+
+describe("decodeHistoryEntry — version field rules", () => {
+  /** Build a raw history payload (no record-kind wrapper). */
+  function payload(
+    version: number,
+    fields: number,
+    write: (w: RmpWriter) => void,
+  ): Uint8Array {
+    const w = new RmpWriter();
+    w.u16(version);
+    w.arrayLen(fields);
+    write(w);
+    return w.toBytes();
+  }
+
+  const base = (w: RmpWriter, extra?: (w: RmpWriter) => void) => {
+    w.str(FIELDS.id);
+    w.u64(FIELDS.timestampNs);
+    w.sint(FIELDS.durationNs);
+    w.sint(BigInt(FIELDS.exit));
+    w.str(FIELDS.command);
+    w.str(FIELDS.cwd);
+    w.str(FIELDS.session);
+    w.str(FIELDS.cmdOrigin);
+    w.nil(); // deleted_at
+    extra?.(w);
+  };
+
+  it("accepts v0 with exactly 9 fields and no author", () => {
+    const bytes = payload(0, 9, (w) => base(w));
+    const entry = decodeHistoryEntry(bytes, "v0");
+    expect(entry.id).toBe(FIELDS.id);
+    // author falls back to the cmd_origin user.
+    expect(entry.author).toBe("alice");
+    expect(entry.authorKind).toBeUndefined();
+  });
+
+  it("accepts v1 with 10-11 fields (author, optional intent)", () => {
+    const ten = payload(1, 10, (w) => base(w, (w2) => w2.str("alice")));
+    expect(decodeHistoryEntry(ten, "v1").author).toBe("alice");
+    const eleven = payload(1, 11, (w) =>
+      base(w, (w2) => {
+        w2.str("alice");
+        w2.str("fix bug");
+      }),
+    );
+    const entry = decodeHistoryEntry(eleven, "v1");
+    expect(entry.intent).toBe("fix bug");
+  });
+
+  it("rejects wrong field counts per version", () => {
+    const v0ten = payload(0, 10, (w) => base(w, (w2) => w2.str("alice")));
+    expect(() => decodeHistoryEntry(v0ten, "v0")).toThrow(/field count/);
+    const v1nine = payload(1, 9, (w) => base(w));
+    expect(() => decodeHistoryEntry(v1nine, "v1")).toThrow(/field count/);
+  });
+
+  it("rejects a version marker mismatch", () => {
+    const bytes = payload(2, 13, (w) => {
+      base(w, (w2) => {
+        w2.str("alice");
+        w2.nil();
+        w2.nil();
+        w2.uint8(AUTHOR_KIND_USER);
+      });
+    });
+    expect(() => decodeHistoryEntry(bytes, "v1")).toThrow(/version mismatch/);
+  });
+
+  it("decodes v2 author_kind only for values 1|2", () => {
+    const bytes = payload(2, 13, (w) => {
+      base(w, (w2) => {
+        w2.str("alice");
+        w2.str("intent-x");
+        w2.str("zsh");
+        w2.uint8(AUTHOR_KIND_AGENT);
+      });
+    });
+    const entry = decodeHistoryEntry(bytes, "v2");
+    expect(entry.authorKind).toBe(AUTHOR_KIND_AGENT);
+    expect(entry.shell).toBe("zsh");
+    expect(entry.intent).toBe("intent-x");
   });
 });

@@ -3,12 +3,14 @@ import { describe, expect, it } from "vitest";
 import piAtuinAccount from "../extensions/atuin-account";
 import piAtuinCompletion from "../extensions/atuin-completion";
 import piAtuinHistory from "../extensions/atuin-history";
+import piAtuinSync from "../extensions/atuin-sync";
 import { makeExtensionApi } from "./pi-mock";
 
 const entrypoints = [
   ["atuin-completion", piAtuinCompletion],
   ["atuin-history", piAtuinHistory],
   ["atuin-account", piAtuinAccount],
+  ["atuin-sync", piAtuinSync],
 ] as const;
 
 describe("extension entrypoints", () => {
