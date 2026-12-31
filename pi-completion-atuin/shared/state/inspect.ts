@@ -297,20 +297,33 @@ export interface InspectAtuinInput {
   deps: AtuinInspectDeps;
 }
 
-export function inspectAtuinState(
-  input: InspectAtuinInput,
-): AtuinStateSnapshot {
-  const { backend, deps } = input;
-  const warnings: string[] = [];
+export interface AtuinConfigLocation {
+  /** Effective Atuin home (`ATUIN_HOME` or `~/.atuin`); "" when unresolvable. */
+  atuinHome: string;
+  /** True when `atuinHome` came from `ATUIN_HOME`. */
+  atuinHomeFromEnv: boolean;
+  /** Effective `config.toml` path; "" when no home/env location resolves. */
+  configFile: string;
+  /** Directory containing `configFile`; "" when `configFile` is "". */
+  configDir: string;
+  /** Unconfigured `data_dir` location used as `inspectConfig` input. */
+  unconfiguredDataDir: string;
+}
 
+/**
+ * Resolve the config-file location and unconfigured data dir from env, home,
+ * and cwd — the shared first step of state inspection and of any consumer
+ * that only needs effective settings (e.g. inline completion).
+ */
+export function resolveAtuinConfigLocation(
+  deps: Pick<AtuinInspectDeps, "env" | "homeDir" | "cwd" | "exists">,
+): AtuinConfigLocation {
   const pathCtx: AtuinPathContext = {
     env: deps.env,
     homeDir: deps.homeDir,
     cwd: deps.cwd,
     exists: deps.exists,
   };
-
-  // -- paths ---------------------------------------------------------------
   const atuinHomePath = (() => {
     const envHome = deps.env["ATUIN_HOME"];
     if (nonempty(envHome) && isAbsolutePath(envHome)) {
@@ -327,6 +340,34 @@ export function inspectAtuinState(
       : "");
   const configDir = configFile === "" ? "" : dirname(configFile);
   const unconfigured = unconfiguredDataDir(pathCtx);
+  return {
+    atuinHome: atuinHomePath?.path ?? "",
+    atuinHomeFromEnv: atuinHomePath?.fromEnv ?? false,
+    configFile,
+    configDir,
+    unconfiguredDataDir: unconfigured ?? "",
+  };
+}
+
+export function inspectAtuinState(
+  input: InspectAtuinInput,
+): AtuinStateSnapshot {
+  const { backend, deps } = input;
+  const warnings: string[] = [];
+
+  const pathCtx: AtuinPathContext = {
+    env: deps.env,
+    homeDir: deps.homeDir,
+    cwd: deps.cwd,
+    exists: deps.exists,
+  };
+
+  // -- paths ---------------------------------------------------------------
+  const location = resolveAtuinConfigLocation(deps);
+  const unconfigured =
+    location.unconfiguredDataDir === ""
+      ? undefined
+      : location.unconfiguredDataDir;
   const shadowedConfig = shadowedLegacyConfig(pathCtx);
   const shadowedData =
     unconfigured !== undefined
@@ -335,11 +376,11 @@ export function inspectAtuinState(
 
   const paths: AtuinPathInspection = {
     ...(deps.homeDir !== undefined ? { homeDir: deps.homeDir } : {}),
-    atuinHome: atuinHomePath?.path ?? "",
-    atuinHomeFromEnv: atuinHomePath?.fromEnv ?? false,
-    configFile,
-    configDir,
-    unconfiguredDataDir: unconfigured ?? "",
+    atuinHome: location.atuinHome,
+    atuinHomeFromEnv: location.atuinHomeFromEnv,
+    configFile: location.configFile,
+    configDir: location.configDir,
+    unconfiguredDataDir: location.unconfiguredDataDir,
     ...(shadowedConfig !== undefined
       ? { shadowedLegacyConfig: shadowedConfig }
       : {}),
@@ -349,7 +390,7 @@ export function inspectAtuinState(
   };
   if (shadowedConfig !== undefined) {
     warnings.push(
-      `legacy config ${shadowedConfig} is shadowed by ${configFile}`,
+      `legacy config ${shadowedConfig} is shadowed by ${location.configFile}`,
     );
   }
   if (shadowedData !== undefined) {
@@ -360,9 +401,9 @@ export function inspectAtuinState(
 
   // -- config ---------------------------------------------------------------
   const config = inspectConfig({
-    configFile,
-    configDir,
-    unconfiguredDataDir: unconfigured ?? "",
+    configFile: location.configFile,
+    configDir: location.configDir,
+    unconfiguredDataDir: location.unconfiguredDataDir,
     ctx: pathCtx,
     readText: deps.readText,
   });

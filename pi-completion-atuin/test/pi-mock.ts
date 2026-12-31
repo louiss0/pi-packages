@@ -5,6 +5,7 @@ import { vi } from "vitest";
 export function makeExtensionApi(): ExtensionAPI {
   return {
     events: { emit: vi.fn(), on: vi.fn() },
+    on: vi.fn(),
     registerCommand: vi.fn(),
     registerShortcut: vi.fn(),
   } as unknown as ExtensionAPI;

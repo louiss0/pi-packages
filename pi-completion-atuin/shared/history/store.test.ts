@@ -595,6 +595,74 @@ describe("rankCommands", () => {
       "preload cmd",
     ]);
   });
+
+  it("excludeAllFailed drops commands whose every run definitively failed", () => {
+    // Single-run failures: deploy prod (exit 1), failed cmd (exit 2),
+    // empty user cmd (exit 3). "still running" has only the -1 unknown
+    // sentinel — unknown is not a failure, so it survives.
+    const ranked = store.rankCommands({
+      context: CTX,
+      modes: ["global"],
+      nowNs: NOW_NS,
+      excludeAllFailed: true,
+    });
+    const commands = ranked.map((r) => r.command);
+    expect(commands).not.toContain("deploy prod");
+    expect(commands).not.toContain("failed cmd");
+    expect(commands).not.toContain("empty user cmd");
+    expect(commands).toContain("still running");
+    expect(commands).toContain("git status");
+
+    // Without the flag the same commands rank normally.
+    const all = store.rankCommands({
+      context: CTX,
+      modes: ["global"],
+      nowNs: NOW_NS,
+    });
+    expect(all.map((r) => r.command)).toContain("failed cmd");
+  });
+});
+
+describe("excludeAllFailed aggregates", () => {
+  it("keeps commands with at least one non-failed run", () => {
+    makeHistoryDb(dbPath, [
+      row({ id: "m1", command: "mixed cmd", timestamp: at(1), exit: 1 }),
+      row({ id: "m2", command: "mixed cmd", timestamp: at(2), exit: 0 }),
+      row({ id: "m3", command: "all fail", timestamp: at(3), exit: 137 }),
+      row({ id: "m4", command: "all fail", timestamp: at(4), exit: 1 }),
+      row({
+        id: "m5",
+        command: "fail then unknown",
+        timestamp: at(5),
+        exit: 1,
+      }),
+      row({
+        id: "m6",
+        command: "fail then unknown",
+        timestamp: at(6),
+        exit: -1,
+      }),
+    ]);
+    const result = openAtuinHistoryStore(dbPath);
+    if (!result.ok) {
+      throw new Error("fixture failed to open");
+    }
+    const local = result.store;
+    try {
+      const stats = local.queryCommandStats(
+        { context: CTX, modes: ["global"] },
+        { excludeAllFailed: true },
+      );
+      // "mixed cmd" has a success; "fail then unknown" has an unknown-exit
+      // run — neither is "every run definitively failed". "all fail" drops.
+      expect(stats.map((s) => s.command).sort()).toEqual([
+        "fail then unknown",
+        "mixed cmd",
+      ]);
+    } finally {
+      local.close();
+    }
+  });
 });
 
 describe("read-only enforcement", () => {
