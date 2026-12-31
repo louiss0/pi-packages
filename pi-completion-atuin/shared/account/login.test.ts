@@ -302,11 +302,13 @@ describe("runLegacyLogin", () => {
     expect(result.keyVerified).toBe("remote");
     expect(result.configChanged).toBe(true);
 
-    // Config rewritten with both keys, comment preserved.
+    // Config rewritten with the new address, comment preserved. `auto`
+    // already infers legacy for a self-hosted server, so no explicit
+    // sync_protocol write is needed.
     const cfg = w.configText();
     expect(cfg).toContain("# my config");
     expect(cfg).toContain('sync_address = "https://sync.example.com/"');
-    expect(cfg).toContain('sync_protocol = "legacy"');
+    expect(cfg).not.toContain("sync_protocol");
 
     // Session saved, key file created, backup dir exists.
     expect(metaSession(w.paths.metaPath)).toBe("sess-token-1");

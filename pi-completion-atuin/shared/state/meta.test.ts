@@ -17,6 +17,7 @@ import {
   MetaStoreError,
   openMetaStore,
   restoreAuthState,
+  saveHubSessionToken,
   saveSessionToken,
   snapshotAuthState,
 } from "./meta";
@@ -178,6 +179,34 @@ describe("session helpers", () => {
       expect(db.get(META_KEY_SYNC_TURNED_OFF)).toBeUndefined();
       restoreAuthState(db, before);
       expect(db.get(META_KEY_SYNC_TURNED_OFF)).toBe("true");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("saveHubSessionToken stores hub session + user id and clears sync_turned_off", () => {
+    const db = open();
+    try {
+      db.set(META_KEY_SESSION, "cli-tok");
+      db.set(META_KEY_SYNC_TURNED_OFF, "true");
+      saveHubSessionToken(db, "atapi_tok", "user-42");
+      expect(db.get(META_KEY_HUB_SESSION)).toBe("atapi_tok");
+      expect(db.get(META_KEY_HUB_USER_ID)).toBe("user-42");
+      expect(db.get(META_KEY_SYNC_TURNED_OFF)).toBeUndefined();
+      // The CLI session slot is untouched (upstream keeps it for upgrades).
+      expect(db.get(META_KEY_SESSION)).toBe("cli-tok");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("saveHubSessionToken without a user id clears hub_user_id", () => {
+    const db = open();
+    try {
+      db.set(META_KEY_HUB_USER_ID, "stale-user");
+      saveHubSessionToken(db, "atapi_tok", undefined);
+      expect(db.get(META_KEY_HUB_SESSION)).toBe("atapi_tok");
+      expect(db.get(META_KEY_HUB_USER_ID)).toBeUndefined();
     } finally {
       db.close();
     }

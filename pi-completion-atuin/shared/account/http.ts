@@ -93,7 +93,7 @@ export function appendUrlPath(base: string, path: string): string {
   return url.toString();
 }
 
-function ensureVersion(
+export function ensureVersion(
   headers: { get(name: string): string | null },
   url: string,
 ): void {
@@ -117,7 +117,7 @@ function ensureVersion(
 }
 
 /** Mirror upstream `handle_resp_error` for non-2xx responses. */
-async function checkedResponse(
+export async function checkedResponse(
   response: HttpResponse,
   url: string,
 ): Promise<HttpResponse> {
