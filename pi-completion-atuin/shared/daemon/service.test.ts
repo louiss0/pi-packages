@@ -170,7 +170,9 @@ describe("probeDaemonIpc", () => {
     const listener = createServer((socket) => {
       sockets.add(socket);
       socket.once("close", () => sockets.delete(socket));
-      socket.on("data", () => {});
+      socket.on("data", () => {
+        // Accept-and-discard: the fake peer never sends.
+      });
     });
     await new Promise<void>((resolve) =>
       listener.listen(0, "127.0.0.1", resolve),
