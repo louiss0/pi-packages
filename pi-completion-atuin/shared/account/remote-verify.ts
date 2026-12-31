@@ -26,13 +26,27 @@ import {
   type EncryptedData,
 } from "../crypto/envelope";
 import { AtuinCryptoError } from "../crypto/errors";
-import type { LegacySyncClient } from "./http";
 
 export type RemoteKeyVerdict = "valid" | "wrong-key" | "unreachable";
 
 export interface RecordSeries {
   host: string;
   tag: string;
+}
+
+/**
+ * The record-index surface remote key verification needs. Both the legacy
+ * client (`Authorization: Token`) and the Hub client (`Authorization:
+ * Bearer`) satisfy it — the endpoints and payload shapes are identical.
+ */
+export interface RemoteRecordClient {
+  recordStatus(sessionToken: string): Promise<unknown>;
+  recordNext(
+    sessionToken: string,
+    series: RecordSeries,
+    start: number,
+    count: number,
+  ): Promise<unknown>;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -145,7 +159,7 @@ export function parseRemoteRecord(
  * for transport/server problems — those yield `"unreachable"`.
  */
 export async function verifyKeyAgainstRemote(
-  client: LegacySyncClient,
+  client: RemoteRecordClient,
   sessionToken: string,
   key: AtuinKey,
 ): Promise<RemoteKeyVerdict> {
