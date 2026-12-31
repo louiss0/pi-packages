@@ -436,10 +436,12 @@ describe("runLegacyLogin", () => {
 
   it("refuses to log in when a legacy session already exists", async () => {
     const w = makeWorld({ authState: "legacy" });
+    const originalConfig = w.configText();
     w.queues.select.push("legacy");
     await expect(
       runLegacyLogin(w.deps, { addressArg: "https://sync.example.com" }),
     ).rejects.toMatchObject({ code: "account.already-logged-in" });
+    expect(w.configText()).toBe(originalConfig);
     expect(w.fetchCalls).toHaveLength(0);
   });
 

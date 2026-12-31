@@ -567,9 +567,11 @@ describe("runHubLogin — protocol + auth guards", () => {
 
   it("refuses when a hub session already exists", async () => {
     const w = makeWorld({ ...SELF_HOSTED, authState: "hub" });
+    const originalConfig = w.configText();
     await expect(runHubLogin(w.deps, HUB_OPTS)).rejects.toMatchObject({
       code: "account.already-logged-in",
     });
+    expect(w.configText()).toBe(originalConfig);
     expect(w.fetchCalls).toHaveLength(0);
   });
 
@@ -687,6 +689,22 @@ describe("runLogin dispatch", () => {
     expect(result.protocol).toBe("hub");
     expect(result.server).toBe("other.example.com");
     expect(metaHub(w.paths.metaPath).session).toBe("atapi_tok");
+  });
+
+  it("leaves config unchanged when an existing hub session rejects a new target", async () => {
+    const originalConfig =
+      'sync_address = "https://old.example.com"\nsync_protocol = "hub"\n';
+    const w = makeWorld({ configText: originalConfig, authState: "hub" });
+
+    await expect(
+      runLogin(w.deps, {
+        addressArg: "https://new.example.com",
+        protocolHint: "hub",
+      }),
+    ).rejects.toMatchObject({ code: "account.already-logged-in" });
+
+    expect(w.configText()).toBe(originalConfig);
+    expect(w.fetchCalls).toHaveLength(0);
   });
 });
 

@@ -44,6 +44,17 @@ export interface LegacyRegisterResult {
   configChanged: boolean;
 }
 
+export function assertRegistrationAuthState(
+  snapshot: AtuinStateSnapshot,
+): void {
+  if (snapshot.auth.loggedIn || snapshot.auth.state === "legacy") {
+    throw accountError(
+      "account.already-logged-in",
+      "already logged in to an Atuin account; log out first (/atuin:logout or the Atuin CLI)",
+    );
+  }
+}
+
 function cancelled(): ReturnType<typeof accountError> {
   return accountError("account.cancelled", "registration cancelled");
 }
@@ -134,12 +145,7 @@ export async function runLegacyRegisterSession(
   // -- Auth guard -----------------------------------------------------------
   // Upstream refuses registration for Hub, legacy, and Hub-via-CLI sessions
   // alike; `loggedIn` covers all of them (any session meta key present).
-  if (snapshot.auth.loggedIn || snapshot.auth.state === "legacy") {
-    throw accountError(
-      "account.already-logged-in",
-      "already logged in to an Atuin account; log out first (/atuin:logout or the Atuin CLI)",
-    );
-  }
+  assertRegistrationAuthState(snapshot);
 
   // -- Credentials ----------------------------------------------------------
   const { username, email, password } = await promptRegisterCredentials(deps);
@@ -173,6 +179,7 @@ export async function runLegacyRegister(
   deps: AtuinLoginDeps,
   options: LegacyRegisterOptions = {},
 ): Promise<LegacyRegisterResult> {
+  assertRegistrationAuthState(deps.inspectState());
   const target = await prepareLegacyAccountTarget(deps, options.addressArg);
   return runLegacyRegisterSession(deps, target);
 }

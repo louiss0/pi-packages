@@ -13,8 +13,8 @@
  */
 
 import {
-  applyLoginTarget,
   resolveLoginTarget,
+  runWithLoginTarget,
   type AtuinLoginDeps,
 } from "./login";
 import {
@@ -24,6 +24,7 @@ import {
   type HubRegisterResult,
 } from "./hub-register";
 import {
+  assertRegistrationAuthState,
   runLegacyRegisterSession,
   type LegacyRegisterResult,
 } from "./register";
@@ -44,11 +45,12 @@ export async function runRegister(
   deps: AtuinLoginDeps,
   options: RegisterOptions = {},
 ): Promise<RegisterResult> {
+  assertRegistrationAuthState(deps.inspectState());
   const resolution = await resolveLoginTarget(deps, options);
-  const prepared = await applyLoginTarget(deps, resolution);
-
-  if (prepared.protocol === "hub") {
-    return runHubRegisterSessionFlow(deps, prepared, options);
-  }
-  return runLegacyRegisterSession(deps, prepared);
+  return runWithLoginTarget<RegisterResult>(deps, resolution, (prepared) => {
+    if (prepared.protocol === "hub") {
+      return runHubRegisterSessionFlow(deps, prepared, options);
+    }
+    return runLegacyRegisterSession(deps, prepared);
+  });
 }

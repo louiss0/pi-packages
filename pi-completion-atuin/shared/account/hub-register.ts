@@ -42,7 +42,10 @@ import {
   type LoginOptions,
   type PreparedLogin,
 } from "./login";
-import { promptRegisterCredentials } from "./register";
+import {
+  assertRegistrationAuthState,
+  promptRegisterCredentials,
+} from "./register";
 
 // ---------------------------------------------------------------------------
 // Options / result
@@ -181,12 +184,7 @@ export async function runHubRegisterSessionFlow(
   // -- Auth guard ----------------------------------------------------------
   // Upstream refuses registration for Hub, legacy, and Hub-via-CLI sessions
   // alike (`SyncAuth` non-`NotLoggedIn` variants all bail "log out first").
-  if (snapshot.auth.loggedIn) {
-    throw accountError(
-      "account.already-logged-in",
-      "already logged in to an Atuin account; log out first (/atuin:logout or the Atuin CLI)",
-    );
-  }
+  assertRegistrationAuthState(snapshot);
 
   const client = createHubClient({
     hubEndpoint: resolveHubEndpoint(snapshot, prepared.effectiveAddress),

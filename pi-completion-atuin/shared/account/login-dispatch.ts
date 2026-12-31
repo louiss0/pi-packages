@@ -10,9 +10,9 @@
  */
 
 import {
-  applyLoginTarget,
   resolveLoginTarget,
   runLegacySessionFlow,
+  runWithLoginTarget,
   type AtuinLoginDeps,
   type LegacyLoginResult,
   type LoginOptions,
@@ -38,12 +38,12 @@ export async function runLogin(
   options: LoginOptions = {},
 ): Promise<LoginResult> {
   const resolution = await resolveLoginTarget(deps, options);
-  const prepared = await applyLoginTarget(deps, resolution);
-
-  if (prepared.protocol === "hub") {
-    // `LoginOptions` is assignable to `HubLoginOptions`: the hub-only fields
-    // are all optional.
-    return runHubSessionFlow(deps, prepared, options);
-  }
-  return runLegacySessionFlow(deps, prepared);
+  return runWithLoginTarget<LoginResult>(deps, resolution, (prepared) => {
+    if (prepared.protocol === "hub") {
+      // `LoginOptions` is assignable to `HubLoginOptions`: the hub-only fields
+      // are all optional.
+      return runHubSessionFlow(deps, prepared, options);
+    }
+    return runLegacySessionFlow(deps, prepared);
+  });
 }

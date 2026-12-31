@@ -45,13 +45,13 @@ import {
   type HubSessionCredentials,
 } from "./hub-http";
 import {
-  applyLoginTarget,
   cancelled,
   finalizeLoginSession,
   hostOf,
   planKeyPersist,
   resolveLoginKey,
   resolveLoginTarget,
+  runWithLoginTarget,
   type AtuinLoginDeps,
   type FinalizedLoginSession,
   type LoginOptions,
@@ -590,6 +590,7 @@ export async function runHubLogin(
         "login flow (/atuin:login) for this server",
     );
   }
-  const prepared = await applyLoginTarget(deps, resolution);
-  return runHubSessionFlow(deps, prepared, options);
+  return runWithLoginTarget(deps, resolution, (prepared) =>
+    runHubSessionFlow(deps, prepared, options),
+  );
 }

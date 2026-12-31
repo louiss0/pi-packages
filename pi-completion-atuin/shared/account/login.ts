@@ -1018,6 +1018,40 @@ export async function applyLoginTarget(
   };
 }
 
+export async function runWithLoginTarget<T>(
+  deps: AtuinLoginDeps,
+  resolution: LoginTargetResolution,
+  flow: (prepared: PreparedLogin) => Promise<T>,
+): Promise<T> {
+  const configFile = resolution.snapshot.paths.configFile;
+  const previousConfig = deps.readText(configFile) ?? "";
+  const prepared = await applyLoginTarget(deps, resolution);
+
+  try {
+    return await flow(prepared);
+  } catch (error) {
+    if (
+      prepared.configChanged &&
+      error instanceof AtuinAccountError &&
+      error.code === "account.already-logged-in"
+    ) {
+      try {
+        deps.writeTextFile(configFile, previousConfig);
+      } catch (rollbackError) {
+        deps.prompts.notify(
+          `could not restore ${configFile} after the account flow was rejected: ${
+            rollbackError instanceof Error
+              ? rollbackError.message
+              : String(rollbackError)
+          }`,
+          "warning",
+        );
+      }
+    }
+    throw error;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Shared legacy account-target preparation (login + register)
 // ---------------------------------------------------------------------------
@@ -1355,6 +1389,7 @@ export async function runLegacyLogin(
         "the Hub login flow (/atuin:login detects it automatically)",
     );
   }
-  const prepared = await applyLoginTarget(deps, resolution);
-  return runLegacySessionFlow(deps, prepared);
+  return runWithLoginTarget(deps, resolution, (prepared) =>
+    runLegacySessionFlow(deps, prepared),
+  );
 }

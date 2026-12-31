@@ -587,6 +587,22 @@ describe("runRegister — dispatch + guards", () => {
     expect(w.fetchCalls).toHaveLength(0);
   });
 
+  it("leaves config unchanged when an existing session rejects a new target", async () => {
+    const originalConfig =
+      'sync_address = "https://old.example.com"\nsync_protocol = "hub"\n';
+    const w = makeWorld({ configText: originalConfig, authState: "hub" });
+
+    await expect(
+      runRegister(w.deps, {
+        addressArg: "https://new.example.com",
+        protocolHint: "hub",
+      }),
+    ).rejects.toMatchObject({ code: "account.already-logged-in" });
+
+    expect(w.configText()).toBe(originalConfig);
+    expect(w.fetchCalls).toHaveLength(0);
+  });
+
   it("fails closed when a verified enabled daemon is running", async () => {
     const w = makeWorld({
       ...SELF_HOSTED,
