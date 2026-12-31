@@ -154,7 +154,12 @@ function makeWorld(opts: WorldOptions = {}) {
   };
 
   // -- fetch -----------------------------------------------------------
-  const fetchCalls: { url: string; method: string; body?: string }[] = [];
+  const fetchCalls: {
+    url: string;
+    method: string;
+    headers: Record<string, string>;
+    body?: string;
+  }[] = [];
   const server = {
     /** POST /login response (legacy dispatch test only). */
     loginBody: { session: "sess-token-1", auth: "cli" } as unknown,
@@ -164,6 +169,8 @@ function makeWorld(opts: WorldOptions = {}) {
     verifyQueue: [] as ({ status: number; body?: unknown } | "throw")[],
     verifyCalls: 0,
     meStatus: 200,
+    /** Queue of Hub /api/v0/login responses; defaults to a hub-token 200. */
+    hubLoginQueue: [] as { status: number; body?: unknown }[],
     recordIndex: { hosts: {} } as unknown,
     recordPage: [] as unknown[],
   };
@@ -171,6 +178,7 @@ function makeWorld(opts: WorldOptions = {}) {
     fetchCalls.push({
       url,
       method: init.method,
+      headers: init.headers,
       ...(init.body !== undefined ? { body: init.body } : {}),
     });
     const u = new URL(url);
@@ -188,6 +196,13 @@ function makeWorld(opts: WorldOptions = {}) {
     } else if (u.pathname.endsWith("/api/v0/me")) {
       status = server.meStatus;
       body = {};
+    } else if (u.pathname.endsWith("/api/v0/login")) {
+      const next = server.hubLoginQueue.shift() ?? {
+        status: 200,
+        body: { session: "atapi_pw", auth: "hub", user_id: "u-1" },
+      };
+      status = next.status;
+      body = next.body ?? {};
     } else if (u.pathname.endsWith("/api/v0/record/next")) {
       body = server.recordPage;
     } else if (u.pathname.endsWith("/api/v0/record")) {
@@ -672,5 +687,158 @@ describe("runLogin dispatch", () => {
     expect(result.protocol).toBe("hub");
     expect(result.server).toBe("other.example.com");
     expect(metaHub(w.paths.metaPath).session).toBe("atapi_tok");
+  });
+});
+
+describe("runHubLogin — password flow", () => {
+  it("prompts username/password and saves a hub token to hub_session", async () => {
+    const w = makeWorld(SELF_HOSTED);
+    w.queues.secret.push(""); // key → generate
+    w.queues.select.push("password");
+    w.queues.text.push("alice");
+    w.queues.secret.push("pw1");
+    w.server.hubLoginQueue.push({
+      status: 200,
+      body: { session: "atapi_pw", auth: "hub", user_id: "u-9" },
+    });
+
+    const result = await runHubLogin(w.deps, HUB_OPTS);
+
+    expect(result.authMethod).toBe("password");
+    expect(result.keyVerified).toBe("remote");
+
+    const loginCall = w.fetchCalls.find((c) => c.url.endsWith("/api/v0/login"));
+    expect(loginCall?.method).toBe("POST");
+    expect(JSON.parse(loginCall?.body ?? "{}")).toEqual({
+      username: "alice",
+      password: "pw1",
+    });
+    expect(metaHub(w.paths.metaPath)).toEqual({
+      session: "atapi_pw",
+      userId: "u-9",
+    });
+    expect(metaSession(w.paths.metaPath)).toBeUndefined();
+    // Password value never appears in notifications.
+    expect(w.notifications.every((n) => !n.message.includes("pw1"))).toBe(true);
+  });
+
+  it("stores a cli-kind token in the legacy session slot with not-migrated notes", async () => {
+    const w = makeWorld(SELF_HOSTED);
+    w.queues.secret.push("");
+    w.queues.select.push("password");
+    w.queues.text.push("alice");
+    w.queues.secret.push("pw1");
+    w.server.hubLoginQueue.push({
+      status: 200,
+      body: { session: "cli-sess-1", auth: "cli" },
+    });
+
+    const result = await runHubLogin(w.deps, HUB_OPTS);
+    expect(result.authMethod).toBe("password");
+
+    // Token went to the legacy `session` slot, not `hub_session`.
+    expect(metaSession(w.paths.metaPath)).toBe("cli-sess-1");
+    expect(metaHub(w.paths.metaPath).session).toBeUndefined();
+
+    // Upstream account-not-migrated notes were surfaced.
+    expect(
+      w.notifications.some(
+        (n) =>
+          n.level === "info" && n.message.includes("not been fully migrated"),
+      ),
+    ).toBe(true);
+
+    // Remote verification authenticated with `Token`, not `Bearer`
+    // (upstream HubViaCli → AuthToken::Token on the record endpoints).
+    const recordCall = w.fetchCalls.find((c) =>
+      c.url.endsWith("/api/v0/record"),
+    );
+    expect(recordCall?.headers["authorization"]).toBe("Token cli-sess-1");
+  });
+
+  it("re-prompts for a TOTP code when the Hub answers 2fa_required", async () => {
+    const w = makeWorld(SELF_HOSTED);
+    w.queues.secret.push(""); // key
+    w.queues.select.push("password");
+    w.queues.text.push("alice");
+    w.queues.secret.push("pw1", "123456"); // password, then TOTP
+    w.server.hubLoginQueue.push(
+      {
+        status: 403,
+        body: { reason: "2fa required", code: "2fa_required" },
+      },
+      {
+        status: 200,
+        body: { session: "atapi_2fa", auth: "hub", user_id: "u-2" },
+      },
+    );
+
+    const result = await runHubLogin(w.deps, HUB_OPTS);
+    expect(result.authMethod).toBe("password");
+
+    const loginCalls = w.fetchCalls.filter((c) =>
+      c.url.endsWith("/api/v0/login"),
+    );
+    expect(loginCalls).toHaveLength(2);
+    expect(JSON.parse(loginCalls[0]!.body ?? "{}")).toEqual({
+      username: "alice",
+      password: "pw1",
+    });
+    expect(JSON.parse(loginCalls[1]!.body ?? "{}")).toEqual({
+      username: "alice",
+      password: "pw1",
+      totp_code: "123456",
+    });
+    expect(metaHub(w.paths.metaPath).session).toBe("atapi_2fa");
+  });
+
+  it("fails with auth-failed on invalid credentials", async () => {
+    const w = makeWorld(SELF_HOSTED);
+    w.queues.secret.push("");
+    w.queues.select.push("password");
+    w.queues.text.push("alice");
+    w.queues.secret.push("wrong-pw");
+    w.server.hubLoginQueue.push({ status: 401, body: {} });
+
+    await expect(runHubLogin(w.deps, HUB_OPTS)).rejects.toMatchObject({
+      code: "account.auth-failed",
+      message: expect.stringContaining("invalid credentials"),
+    });
+    expect(metaHub(w.paths.metaPath).session).toBeUndefined();
+    expect(metaSession(w.paths.metaPath)).toBeUndefined();
+    expect(existsSync(w.paths.keyPath)).toBe(false);
+  });
+
+  it("cancels cleanly when the user backs out of the TOTP prompt", async () => {
+    const w = makeWorld(SELF_HOSTED);
+    w.queues.secret.push("");
+    w.queues.select.push("password");
+    w.queues.text.push("alice");
+    w.queues.secret.push("pw1", undefined); // password, then Esc on TOTP
+    w.server.hubLoginQueue.push({
+      status: 403,
+      body: { reason: "2fa required", code: "2fa_required" },
+    });
+
+    await expect(runHubLogin(w.deps, HUB_OPTS)).rejects.toMatchObject({
+      code: "account.cancelled",
+    });
+    expect(metaHub(w.paths.metaPath).session).toBeUndefined();
+    expect(metaSession(w.paths.metaPath)).toBeUndefined();
+  });
+
+  it("accepts the password method via options without the select", async () => {
+    const w = makeWorld(SELF_HOSTED);
+    w.queues.secret.push(""); // key only
+    w.queues.text.push("bob");
+    w.queues.secret.push("pw");
+
+    const result = await runHubLogin(w.deps, {
+      ...HUB_OPTS,
+      authMethod: "password",
+    });
+    expect(result.authMethod).toBe("password");
+    expect(w.selectCalls).toHaveLength(0);
+    expect(metaHub(w.paths.metaPath).session).toBe("atapi_pw");
   });
 });
