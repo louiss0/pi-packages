@@ -226,6 +226,31 @@ describe("createHistoryMaterializer", () => {
     expect(pending.list()).toEqual([]);
   });
 
+  it("a tombstone wins over a create for the same history id in one batch", async () => {
+    // Cross-host (host, idx) ordering is not causal: a delete record can
+    // legitimately apply BEFORE the create it supersedes (e.g. host A's
+    // tombstone sorts ahead of host B's create). The tombstone must win —
+    // the row must not resurrect (#64: deleted rows never reappear).
+    const createId = pushHistoryRecord(
+      serializeHistoryCreateRecord(FIELDS),
+      KEY,
+      1,
+    );
+    const delId = pushHistoryRecord(
+      serializeHistoryDeleteRecord(FIELDS.id),
+      KEY,
+      0,
+    );
+    pending.add([createId, delId]);
+
+    // Apply in the dangerous order: delete first, create second.
+    const result = await materializer().materializeIds([delId, createId]);
+    expect(plaintextRows()).toHaveLength(0);
+    expect(pending.list()).toEqual([]);
+    // Both records were processed; only the tombstone counted as applied.
+    expect(result.applied + result.skipped).toBe(2);
+  });
+
   it("reconcilePending replays crash-orphaned records in (host, idx) order", async () => {
     // Simulate crash: records pushed (tracked) but never materialized.
     const tracked = createPendingTrackingStore(records, pending);

@@ -9,6 +9,7 @@ import type {
 import {
   buildPickerCorpus,
   PickerCorpusCancelled,
+  removePickerCorpusRow,
   type PickerCorpusQuery,
 } from "./corpus";
 
@@ -168,5 +169,29 @@ describe("buildPickerCorpus", () => {
     const corpus = await buildPickerCorpus(store, QUERY, { nowNs: NOW_NS });
     expect(corpus.byId.get("local")!.foreignHost).toBeUndefined();
     expect(corpus.byId.get("remote")!.foreignHost).toBe("other");
+  });
+});
+
+describe("removePickerCorpusRow", () => {
+  it("removes the row from rows/ids/byId and preserves order", async () => {
+    const entries = [
+      entry({ id: "a", command: "cmd-a" }),
+      entry({ id: "b", command: "cmd-b" }),
+      entry({ id: "c", command: "cmd-c" }),
+    ];
+    const { store } = fakeStore({ entries });
+    const corpus = await buildPickerCorpus(store, QUERY, { nowNs: NOW_NS });
+    expect(corpus.ids).toEqual(["a", "b", "c"]);
+
+    expect(removePickerCorpusRow(corpus, "b")).toBe(true);
+    expect(corpus.ids).toEqual(["a", "c"]);
+    expect(corpus.rows.map((row) => row.id)).toEqual(["a", "c"]);
+    expect(corpus.byId.has("b")).toBe(false);
+    expect(corpus.byId.get("a")!.command).toBe("cmd-a");
+
+    // Missing ids are a no-op.
+    expect(removePickerCorpusRow(corpus, "b")).toBe(false);
+    expect(removePickerCorpusRow(corpus, "missing")).toBe(false);
+    expect(corpus.ids).toEqual(["a", "c"]);
   });
 });

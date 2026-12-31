@@ -1,13 +1,21 @@
 import { Picker } from "@code-fixer-23/pi-form-components";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { matchesKey } from "@earendil-works/pi-tui";
 import { getSetting } from "@juanibiapina/pi-extension-settings";
 
 import {
   createNodeCompletionDeps,
   type CompletionServiceDeps,
 } from "../shared/completion/service";
+import {
+  createHistoryDeleter,
+  createNodeHistoryDeleteDeps,
+  type HistoryDeleteDeps,
+  type HistoryDeleter,
+} from "../shared/history/delete";
 import { describePickerRow, matchPickerRows } from "../shared/picker/display";
 import { planPickerInsertion } from "../shared/picker/insertion";
+import { removePickerCorpusRow } from "../shared/picker/corpus";
 import {
   createPickerService,
   type CreatePickerServiceInput,
@@ -27,6 +35,57 @@ export type AtuinPickerTheme = ConstructorParameters<typeof Picker<string>>[2];
 export type AtuinPickerTui = ConstructorParameters<typeof Picker<string>>[3];
 
 /**
+ * Host actions the picker delegates to (issue #64). `deleteEntry` receives
+ * the selected row's history id and returns true when the delete committed
+ * — the picker then drops the row from its item list and the session
+ * corpus so it cannot resurface while the picker stays open or is reopened.
+ */
+export interface AtuinPickerActions {
+  deleteEntry?(historyId: string): boolean;
+}
+
+/**
+ * `ctrl+a` arms the delete chord; the next `d` deletes the highlighted row
+ * with no further confirmation. Any other key disarms and falls through to
+ * normal filter/navigation handling. Returns the `PickerOptions.handleAction`
+ * callback; a closure (not `this`) keeps the armed state per picker.
+ */
+function createPickerActionHandler(
+  session: PickerSession,
+  actions: AtuinPickerActions | undefined,
+): (data: string, picker: Picker<string>) => boolean {
+  let deleteChordArmed = false;
+  return (data, picker) => {
+    const deleteEntry = actions?.deleteEntry;
+    if (deleteEntry === undefined) {
+      // No delete capability: leave every key to the built-in handling.
+      return false;
+    }
+    if (matchesKey(data, "ctrl+a")) {
+      deleteChordArmed = true;
+      return true;
+    }
+    if (!deleteChordArmed) {
+      return false;
+    }
+    deleteChordArmed = false;
+    if (data !== "d") {
+      // Chord broken — let the key reach the filter/navigation normally.
+      return false;
+    }
+    const id = picker.value;
+    if (id === "") {
+      return true;
+    }
+    if (deleteEntry(id)) {
+      picker.removeItem(id);
+      removePickerCorpusRow(session.corpus, id);
+    }
+    return true;
+  };
+}
+
+/**
  * `Picker` subclass for Atuin execution rows. Item values are history entry
  * ids; `matchItems` delegates to the session's chunked/cancellable fzf
  * searcher (async — the picker keeps previous matches while pending) and
@@ -39,6 +98,7 @@ export class AtuinHistoryPicker extends Picker<string> {
     theme: AtuinPickerTheme,
     tui: AtuinPickerTui,
     done: (value: string | null) => void,
+    actions?: AtuinPickerActions,
   ) {
     super(
       "atuin-history",
@@ -47,7 +107,7 @@ export class AtuinHistoryPicker extends Picker<string> {
         itemLimit: ATUIN_HISTORY_PICKER_ITEM_LIMIT,
         title: "Atuin history",
         helpText:
-          "type to fuzzy search — 'exact  ^prefix  suffix$  !inverse  | or",
+          "type to fuzzy search — 'exact  ^prefix  suffix$  !inverse  | or — ctrl+a d deletes",
         matchItems: (items, query) =>
           matchPickerRows(session.searcher, items, query),
         describeItem: (item) => {
@@ -56,6 +116,7 @@ export class AtuinHistoryPicker extends Picker<string> {
             ? { label: item }
             : describePickerRow(row, session.nowNs, session.homeDir);
         },
+        handleAction: createPickerActionHandler(session, actions),
       },
       theme,
       tui,
@@ -68,10 +129,11 @@ export class AtuinHistoryPicker extends Picker<string> {
 export function presentAtuinHistoryPicker(
   ctx: Pick<ExtensionContext, "ui">,
   session: PickerSession,
+  actions?: AtuinPickerActions,
 ): Promise<string | null> {
   return ctx.ui.custom<string | null>(
     (tui, theme, _keybindings, done) =>
-      new AtuinHistoryPicker(session, theme, tui, done),
+      new AtuinHistoryPicker(session, theme, tui, done, actions),
     {
       overlay: true,
       overlayOptions: {
@@ -99,7 +161,14 @@ export interface AtuinHistoryPickerDependencies {
   presentPicker?: (
     ctx: ExtensionContext,
     session: PickerSession,
+    actions?: AtuinPickerActions,
   ) => Promise<string | null>;
+  /**
+   * `ctrl+a d` deletion backend (issue #64); receives deps built from the
+   * session cwd + notifier. Defaults to `createHistoryDeleter` over
+   * `createNodeHistoryDeleteDeps`.
+   */
+  createDeleter?: (deps: HistoryDeleteDeps) => HistoryDeleter;
 }
 
 export interface AtuinHistoryPickerController {
@@ -128,9 +197,18 @@ export function createAtuinHistoryPickerController(
   const createDeps = dependencies.createDeps ?? createNodeCompletionDeps;
   const createService = dependencies.createService ?? createPickerService;
   const presentPicker = dependencies.presentPicker ?? presentAtuinHistoryPicker;
+  const createDeleter =
+    dependencies.createDeleter ??
+    ((deps: HistoryDeleteDeps) => createHistoryDeleter({ deps }));
 
   let service: PickerService | undefined;
   let serviceCwd: string | undefined;
+  /**
+   * Lazily-created deletion backend, cached for the Pi session like the
+   * picker service. Created on the first `ctrl+a d` chord — merely opening
+   * the picker never probes meta.db/key/daemon state.
+   */
+  let deleter: HistoryDeleter | undefined;
   let unavailableNotified = false;
   /** Set by `close()`; suppresses error notices from in-flight opens. */
   let closed = false;
@@ -148,6 +226,10 @@ export function createAtuinHistoryPickerController(
       scanAbort?.abort();
       scanAbort = undefined;
       service?.close();
+      service = undefined;
+      // The deleter's deps are cwd-bound too — drop it with the service.
+      deleter?.close();
+      deleter = undefined;
       const deps = createDeps({ cwd: ctx.cwd });
       const backend = resolveBackend(
         readSetting(
@@ -170,6 +252,56 @@ export function createAtuinHistoryPickerController(
       }
     }
     return service;
+  };
+
+  /**
+   * Lazily create the deletion backend on the first `ctrl+a d` chord.
+   * Deps are built fresh per Pi session cwd and share the session notifier,
+   * so warnings surface through the same headless-safe channel as recorder
+   * notices.
+   */
+  const ensureDeleter = (ctx: ExtensionContext): HistoryDeleter => {
+    if (deleter === undefined) {
+      deleter = createDeleter(
+        createNodeHistoryDeleteDeps({
+          cwd: ctx.cwd,
+          notify: createSessionNotifier(ctx),
+        }),
+      );
+    }
+    return deleter;
+  };
+
+  /**
+   * `AtuinPickerActions.deleteEntry`: run the tombstone-first delete and
+   * map the outcome onto a user-visible notice. Returns true only when the
+   * delete committed upstream (`deleted`, or `tombstoned` — the tombstone
+   * is durable and plaintext cleanup is pending reconciliation), which is
+   * when the picker drops the row.
+   */
+  const deleteEntry = (ctx: ExtensionContext) => {
+    const notify = createSessionNotifier(ctx);
+    return (historyId: string): boolean => {
+      const outcome = ensureDeleter(ctx).deleteEntry(historyId);
+      switch (outcome.status) {
+        case "deleted":
+          notify(`${EXTENSION_NAME}: history entry deleted`, "info");
+          return true;
+        case "tombstoned":
+          notify(`${EXTENSION_NAME}: ${outcome.detail}`, "warning");
+          return true;
+        case "blocked":
+        case "unavailable":
+          notify(`${EXTENSION_NAME}: ${outcome.detail}`, "warning");
+          return false;
+        case "failed":
+          notify(
+            `${EXTENSION_NAME}: failed to delete history entry — ${outcome.detail}`,
+            "error",
+          );
+          return false;
+      }
+    };
   };
 
   return {
@@ -223,7 +355,9 @@ export function createAtuinHistoryPickerController(
           return;
         }
 
-        const pickedId = await presentPicker(ctx, session);
+        const pickedId = await presentPicker(ctx, session, {
+          deleteEntry: deleteEntry(ctx),
+        });
         if (pickedId === null) {
           return;
         }
@@ -265,6 +399,8 @@ export function createAtuinHistoryPickerController(
       service?.close();
       service = undefined;
       serviceCwd = undefined;
+      deleter?.close();
+      deleter = undefined;
       unavailableNotified = false;
     },
   };
