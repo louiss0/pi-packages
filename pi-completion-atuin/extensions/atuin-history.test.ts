@@ -282,11 +282,14 @@ describe("piAtuinHistory — agent tool recording wiring", () => {
     expect(notifySpy).toHaveBeenCalledWith("warn-one", "warning");
   });
 
-  it("suppresses agent warnings outside interactive mode", () => {
+  it("routes agent warnings to stderr outside interactive mode", () => {
     const pi = makeExtensionApi();
     const { recorder } = makeRecorder("ready");
     const { agent } = makeAgentRecorder();
     const notifySpy = vi.fn();
+    const stderrSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
     const printCtx = {
       cwd: "/work/project",
       mode: "print",
@@ -305,7 +308,100 @@ describe("piAtuinHistory — agent tool recording wiring", () => {
     const h = handlers(pi);
     h.get("session_start")!({ type: "session_start" }, printCtx);
     capturedNotify!("warn-two", "warning");
+    // Headless: ui.notify is a no-op/protocol surface — warnings go to
+    // stderr so machine-readable stdout stays clean.
     expect(notifySpy).not.toHaveBeenCalled();
+    expect(stderrSpy).toHaveBeenCalledWith("warning: warn-two");
+  });
+
+  it("routes rpc-mode agent warnings to stderr, never the protocol stream", () => {
+    const pi = makeExtensionApi();
+    const { recorder } = makeRecorder("ready");
+    const { agent } = makeAgentRecorder();
+    const notifySpy = vi.fn();
+    const stderrSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const rpcCtx = {
+      cwd: "/work/project",
+      mode: "rpc",
+      ui: { notify: notifySpy },
+    };
+    let capturedNotify: ((m: string, l: string) => void) | undefined;
+    piAtuinHistory(pi, {
+      createDeps: () => ({}) as HistoryRecorderDeps,
+      createRecorder: () => recorder,
+      createOperations: () => ({ exec: vi.fn() }) as never,
+      createAgentRecorder: (input) => {
+        capturedNotify = input.notify as (m: string, l: string) => void;
+        return agent;
+      },
+    });
+    const h = handlers(pi);
+    h.get("session_start")!({ type: "session_start" }, rpcCtx);
+    capturedNotify!("rpc warn", "warning");
+    expect(notifySpy).not.toHaveBeenCalled();
+    expect(stderrSpy).toHaveBeenCalledWith("warning: rpc warn");
+  });
+
+  it("routes recorder deps.notify through the same mode-aware notifier", () => {
+    const pi = makeExtensionApi();
+    const { recorder } = makeRecorder("ready");
+    const { agent } = makeAgentRecorder();
+    const notifySpy = vi.fn();
+    const stderrSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const printCtx = {
+      cwd: "/work/project",
+      mode: "print",
+      ui: { notify: notifySpy },
+    };
+    let depsNotify: ((m: string, l: string) => void) | undefined;
+    piAtuinHistory(pi, {
+      createDeps: (overrides) => {
+        depsNotify = overrides?.notify as
+          | ((m: string, l: string) => void)
+          | undefined;
+        return { nowNs: () => 0n } as HistoryRecorderDeps;
+      },
+      createRecorder: () => recorder,
+      createOperations: () => ({ exec: vi.fn() }) as never,
+      createAgentRecorder: () => agent,
+    });
+    const h = handlers(pi);
+    h.get("session_start")!({ type: "session_start" }, printCtx);
+    expect(typeof depsNotify).toBe("function");
+    depsNotify!("recorder warn", "warning");
+    expect(notifySpy).not.toHaveBeenCalled();
+    expect(stderrSpy).toHaveBeenCalledWith("warning: recorder warn");
+  });
+
+  it("closes the previous session's recorder and agent on a repeated session_start", () => {
+    const pi = makeExtensionApi();
+    const first = makeRecorder("ready");
+    const second = makeRecorder("ready");
+    const agents = [makeAgentRecorder().agent, makeAgentRecorder().agent];
+    const recorders = [first.recorder, second.recorder];
+    let agentCalls = 0;
+    piAtuinHistory(pi, {
+      createDeps: () => ({}) as HistoryRecorderDeps,
+      createRecorder: () => recorders.shift()!,
+      createOperations: () => ({ exec: vi.fn() }) as never,
+      createAgentRecorder: () => agents[agentCalls++]!,
+    });
+    const h = handlers(pi);
+    h.get("session_start")!({ type: "session_start" }, CTX);
+    h.get("session_start")!({ type: "session_start" }, CTX);
+    // The superseded session's handles are released — no leaked stores.
+    expect(first.recorder.close).toHaveBeenCalledOnce();
+    expect(agents[0]!.close).toHaveBeenCalledOnce();
+    expect(second.recorder.close).not.toHaveBeenCalled();
+    expect(agents[1]!.close).not.toHaveBeenCalled();
+    // Events now route to the new session only.
+    h.get("tool_execution_end")!(TOOL_EXECUTION_END_EVENT, CTX);
+    expect(agents[0]!.onToolExecutionEnd).not.toHaveBeenCalled();
+    expect(agents[1]!.onToolExecutionEnd).toHaveBeenCalledOnce();
   });
 
   it("closes the agent recorder and clears the session on shutdown", () => {

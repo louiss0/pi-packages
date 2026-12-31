@@ -66,16 +66,22 @@ interface MockUi {
   custom: ReturnType<typeof vi.fn>;
 }
 
-function makeCtx(editorText = ""): ExtensionContext & { ui: MockUi } {
+function makeCtx(
+  editorText = "",
+  options: { signal?: AbortSignal; mode?: ExtensionContext["mode"] } = {},
+): ExtensionContext & { ui: MockUi } {
   const ui: MockUi = {
     notify: vi.fn(),
     getEditorText: vi.fn(() => editorText),
     setEditorText: vi.fn(),
     custom: vi.fn(),
   };
-  return { cwd: "/work/project", ui } as unknown as ExtensionContext & {
-    ui: MockUi;
-  };
+  return {
+    cwd: "/work/project",
+    mode: options.mode ?? "tui",
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    ui,
+  } as unknown as ExtensionContext & { ui: MockUi };
 }
 
 function makeDeps(
@@ -175,6 +181,88 @@ describe("createAtuinHistoryPickerController", () => {
     expect(service.open).toHaveBeenCalledTimes(2);
     controller.close();
     expect(service.close).toHaveBeenCalledOnce();
+  });
+
+  it("passes a cancellable scan signal to service.open", async () => {
+    const service = fakeService(fakeSession());
+    const controller = createAtuinHistoryPickerController(
+      makeDeps({
+        createService: () => service,
+        presentPicker: async () => null,
+      }),
+    );
+    await controller.open(makeCtx(""));
+    const options = vi.mocked(service.open).mock.calls[0]![0] as {
+      signal?: AbortSignal;
+    };
+    expect(options.signal).toBeInstanceOf(AbortSignal);
+    expect(options.signal!.aborted).toBe(false);
+  });
+
+  it("aborts the in-flight corpus scan when the controller closes", async () => {
+    let scanSignal: AbortSignal | undefined;
+    const service: PickerService = {
+      status: "ready",
+      ignoredFilterModes: [],
+      open: vi.fn(
+        (options) =>
+          new Promise<PickerSession | null>((resolve) => {
+            scanSignal = options?.signal;
+            scanSignal?.addEventListener("abort", () => resolve(null), {
+              once: true,
+            });
+          }),
+      ),
+      close: vi.fn(),
+    };
+    const controller = createAtuinHistoryPickerController(
+      makeDeps({
+        createService: () => service,
+        presentPicker: async () => null,
+      }),
+    );
+    const pending = controller.open(makeCtx(""));
+    // open() runs synchronously up to the first await — the scan signal
+    // is already registered by now.
+    expect(scanSignal).toBeInstanceOf(AbortSignal);
+    expect(scanSignal!.aborted).toBe(false);
+    controller.close();
+    expect(scanSignal!.aborted).toBe(true);
+    // The cancelled scan resolves to null and open() settles quietly.
+    await expect(pending).resolves.toBeUndefined();
+    expect(service.close).toHaveBeenCalledOnce();
+  });
+
+  it("aborts the in-flight scan when the session signal aborts", async () => {
+    const sessionAbort = new AbortController();
+    let scanSignal: AbortSignal | undefined;
+    const service: PickerService = {
+      status: "ready",
+      ignoredFilterModes: [],
+      open: vi.fn(
+        (options) =>
+          new Promise<PickerSession | null>((resolve) => {
+            scanSignal = options?.signal;
+            scanSignal?.addEventListener("abort", () => resolve(null), {
+              once: true,
+            });
+          }),
+      ),
+      close: vi.fn(),
+    };
+    const controller = createAtuinHistoryPickerController(
+      makeDeps({
+        createService: () => service,
+        presentPicker: async () => null,
+      }),
+    );
+    const pending = controller.open(
+      makeCtx("", { signal: sessionAbort.signal }),
+    );
+    expect(scanSignal!.aborted).toBe(false);
+    sessionAbort.abort();
+    expect(scanSignal!.aborted).toBe(true);
+    await expect(pending).resolves.toBeUndefined();
   });
 });
 
