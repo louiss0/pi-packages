@@ -4,8 +4,14 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { makeExtensionApi } from "../test/pi-mock";
 import type {
+  AgentExecutionRecorder,
+  CreateAgentExecutionRecorderInput,
+} from "../shared/history/agent-recorder";
+import type {
+  AgentCommandRecord,
   HistoryRecorder,
   HistoryRecorderDeps,
+  HistoryRecordNotice,
   ShellExecOperations,
 } from "../shared/history/recorder";
 import piAtuinHistory from "./atuin-history";
@@ -22,6 +28,7 @@ function handlers(pi: ExtensionAPI): Map<string, Handler> {
 
 const CTX = {
   cwd: "/work/project",
+  mode: "tui",
   ui: { notify: vi.fn() },
 };
 
@@ -32,46 +39,100 @@ const BASH_EVENT = {
   cwd: "/work/project",
 };
 
+const TOOL_RESULT_EVENT = {
+  type: "tool_result",
+  toolCallId: "call-1",
+  toolName: "bash",
+  parentToolCallId: "parent-1",
+  input: { command: "ls -la" },
+  content: [],
+  details: {},
+  isError: false,
+};
+
+const TOOL_EXECUTION_END_EVENT = {
+  type: "tool_execution_end",
+  toolCallId: "call-1",
+  toolName: "bash",
+  parentToolCallId: "parent-1",
+  result: { content: [], details: {} },
+  isError: false,
+  durationMs: 12,
+};
+
 function makeRecorder(status: "ready" | "disabled"): {
   recorder: HistoryRecorder;
   wrapExec: ReturnType<typeof vi.fn>;
+  recordAgentExecution: ReturnType<typeof vi.fn>;
 } {
   const wrapExec = vi.fn((ops: ShellExecOperations) => ops);
+  const recordAgentExecution = vi.fn(
+    (_input: AgentCommandRecord, _notify?: (n: HistoryRecordNotice) => void) =>
+      undefined,
+  );
   return {
     recorder: {
       status,
       detail: status === "disabled" ? "not logged in" : undefined,
       wrapExec,
+      recordAgentExecution,
       close: vi.fn(),
     } as unknown as HistoryRecorder,
     wrapExec,
+    recordAgentExecution,
   };
 }
 
-function setup(status: "ready" | "disabled") {
+function makeAgentRecorder(): { agent: AgentExecutionRecorder } {
+  const agent: AgentExecutionRecorder = {
+    onToolExecutionStart: vi.fn(),
+    onToolResult: vi.fn(),
+    onToolExecutionEnd: vi.fn(),
+    onAgentRunStart: vi.fn(),
+    onAgentRunEnd: vi.fn(),
+    close: vi.fn(),
+  };
+  return { agent };
+}
+
+function setup(status: "ready" | "disabled", ctx: unknown = CTX) {
   const pi = makeExtensionApi();
-  const { recorder, wrapExec } = makeRecorder(status);
+  const { recorder, wrapExec, recordAgentExecution } = makeRecorder(status);
   const operations = { exec: vi.fn() };
+  const { agent } = makeAgentRecorder();
   const createDeps = vi.fn(
-    (_overrides?: Partial<HistoryRecorderDeps>) => ({}) as HistoryRecorderDeps,
+    (_overrides?: Partial<HistoryRecorderDeps>) =>
+      ({ nowNs: () => 0n }) as HistoryRecorderDeps,
   );
   const createRecorder = vi.fn(() => recorder);
   const createOperations = vi.fn(() => operations as never);
+  const createAgentRecorder = vi.fn(
+    (_input: CreateAgentExecutionRecorderInput) => agent,
+  );
 
-  piAtuinHistory(pi, { createDeps, createRecorder, createOperations });
+  piAtuinHistory(pi, {
+    createDeps,
+    createRecorder,
+    createOperations,
+    createAgentRecorder,
+  });
   const h = handlers(pi);
 
   // Simulate a session start.
-  h.get("session_start")!({ type: "session_start" }, CTX);
+  h.get("session_start")!({ type: "session_start" }, ctx);
   return {
     pi,
     h,
+    ctx,
     recorder,
+    agent,
     wrapExec,
+    recordAgentExecution,
     operations,
     createDeps,
     createRecorder,
     createOperations,
+    createAgentRecorder,
   };
 }
 
@@ -124,5 +185,135 @@ describe("piAtuinHistory", () => {
     expect(recorder.close).toHaveBeenCalledOnce();
     // After shutdown the session is cleared: user_bash falls through.
     expect(h.get("user_bash")!(BASH_EVENT, CTX)).toBeUndefined();
+  });
+});
+
+describe("piAtuinHistory — agent tool recording wiring", () => {
+  it("creates the agent recorder with the session recorder and deps", () => {
+    const { createAgentRecorder, recorder, createDeps } = setup("ready");
+    expect(createAgentRecorder).toHaveBeenCalledOnce();
+    const input = createAgentRecorder.mock.calls[0]![0] as {
+      recorder: HistoryRecorder;
+      nowNs: () => bigint;
+      notify: (message: string, level: string) => void;
+    };
+    expect(input.recorder).toBe(recorder);
+    expect(typeof input.nowNs).toBe("function");
+    expect(typeof input.notify).toBe("function");
+    // deps were built with the session cwd and a ui.notify bridge.
+    expect(createDeps).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: "/work/project" }),
+    );
+  });
+
+  it("forwards shell tool lifecycle events with the execution cwd", () => {
+    const { h, agent } = setup("ready");
+    h.get("tool_execution_start")!(
+      { type: "tool_execution_start", toolCallId: "c1", toolName: "bash" },
+      CTX,
+    );
+    h.get("tool_result")!(TOOL_RESULT_EVENT, CTX);
+    h.get("tool_execution_end")!(TOOL_EXECUTION_END_EVENT, CTX);
+    expect(agent.onToolExecutionStart).toHaveBeenCalledWith(
+      expect.objectContaining({ toolCallId: "c1", toolName: "bash" }),
+    );
+    expect(agent.onToolResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolCallId: "call-1",
+        toolName: "bash",
+        parentToolCallId: "parent-1",
+      }),
+    );
+    expect(agent.onToolExecutionEnd).toHaveBeenCalledWith(
+      expect.objectContaining({ toolCallId: "call-1", durationMs: 12 }),
+      "/work/project",
+    );
+  });
+
+  it("forwards agent run boundaries for warning aggregation", () => {
+    const { h, agent } = setup("ready");
+    h.get("agent_start")!({ type: "agent_start" }, CTX);
+    h.get("agent_end")!({ type: "agent_end", messages: [] }, CTX);
+    expect(agent.onAgentRunStart).toHaveBeenCalledOnce();
+    expect(agent.onAgentRunEnd).toHaveBeenCalledOnce();
+  });
+
+  it("ignores tool events before session_start", () => {
+    const pi = makeExtensionApi();
+    const { agent } = makeAgentRecorder();
+    const createAgentRecorder = vi.fn(() => agent);
+    piAtuinHistory(pi, {
+      createDeps: () => ({}) as HistoryRecorderDeps,
+      createRecorder: () => makeRecorder("ready").recorder,
+      createOperations: () => ({ exec: vi.fn() }) as never,
+      createAgentRecorder,
+    });
+    const h = handlers(pi);
+    h.get("tool_execution_end")!(TOOL_EXECUTION_END_EVENT, CTX);
+    h.get("agent_start")!({ type: "agent_start" }, CTX);
+    expect(agent.onToolExecutionEnd).not.toHaveBeenCalled();
+    expect(agent.onAgentRunStart).not.toHaveBeenCalled();
+    expect(createAgentRecorder).not.toHaveBeenCalled();
+  });
+
+  it("delivers agent warnings through ui.notify in interactive mode", () => {
+    const pi = makeExtensionApi();
+    const { recorder } = makeRecorder("ready");
+    const { agent } = makeAgentRecorder();
+    const notifySpy = vi.fn();
+    const interactiveCtx = {
+      cwd: "/work/project",
+      mode: "tui",
+      ui: { notify: notifySpy },
+    };
+    let capturedNotify: ((m: string, l: string) => void) | undefined;
+    piAtuinHistory(pi, {
+      createDeps: () => ({}) as HistoryRecorderDeps,
+      createRecorder: () => recorder,
+      createOperations: () => ({ exec: vi.fn() }) as never,
+      createAgentRecorder: (input) => {
+        capturedNotify = input.notify as (m: string, l: string) => void;
+        return agent;
+      },
+    });
+    const h = handlers(pi);
+    h.get("session_start")!({ type: "session_start" }, interactiveCtx);
+    capturedNotify!("warn-one", "warning");
+    expect(notifySpy).toHaveBeenCalledWith("warn-one", "warning");
+  });
+
+  it("suppresses agent warnings outside interactive mode", () => {
+    const pi = makeExtensionApi();
+    const { recorder } = makeRecorder("ready");
+    const { agent } = makeAgentRecorder();
+    const notifySpy = vi.fn();
+    const printCtx = {
+      cwd: "/work/project",
+      mode: "print",
+      ui: { notify: notifySpy },
+    };
+    let capturedNotify: ((m: string, l: string) => void) | undefined;
+    piAtuinHistory(pi, {
+      createDeps: () => ({}) as HistoryRecorderDeps,
+      createRecorder: () => recorder,
+      createOperations: () => ({ exec: vi.fn() }) as never,
+      createAgentRecorder: (input) => {
+        capturedNotify = input.notify as (m: string, l: string) => void;
+        return agent;
+      },
+    });
+    const h = handlers(pi);
+    h.get("session_start")!({ type: "session_start" }, printCtx);
+    capturedNotify!("warn-two", "warning");
+    expect(notifySpy).not.toHaveBeenCalled();
+  });
+
+  it("closes the agent recorder and clears the session on shutdown", () => {
+    const { h, agent, recorder } = setup("ready");
+    h.get("session_shutdown")!({ type: "session_shutdown" }, CTX);
+    expect(agent.close).toHaveBeenCalledOnce();
+    expect(recorder.close).toHaveBeenCalledOnce();
+    h.get("tool_execution_end")!(TOOL_EXECUTION_END_EVENT, CTX);
+    expect(agent.onToolExecutionEnd).not.toHaveBeenCalled();
   });
 });

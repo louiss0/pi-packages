@@ -468,8 +468,17 @@ export type PickerOptions<T extends string> = {
    * Filters and orders the full item list for a non-empty query. Must
    * return a subset of `items` in display order. Defaults to
    * `matchesPickerFilter` substring smart-case matching.
+   *
+   * May return a promise for asynchronous matchers (e.g. chunked fuzzy
+   * search over a large corpus). While a promise is pending the picker
+   * keeps showing the previous match set; when it resolves, results from
+   * superseded queries are discarded. A rejected promise renders as an
+   * empty result set.
    */
-  matchItems?: (items: ReadonlyArray<T>, query: string) => Array<T>;
+  matchItems?: (
+    items: ReadonlyArray<T>,
+    query: string,
+  ) => Array<T> | Promise<Array<T>>;
   /**
    * Maps a visible item to its row label and description. `index` is the
    * position within the visible items. Defaults to the item text with a
@@ -520,9 +529,20 @@ export class Picker<T extends string> implements FormComponent {
   #items: Array<T>;
   #itemLimit: number;
   #lazyLoadStep: number;
-  #matchItems: (items: ReadonlyArray<T>, query: string) => Array<T>;
+  #matchItems: (
+    items: ReadonlyArray<T>,
+    query: string,
+  ) => Array<T> | Promise<Array<T>>;
   #describeItem: PickerOptions<T>["describeItem"];
   #handleAction: PickerOptions<T>["handleAction"];
+  /**
+   * Last resolved match set for the active filter. `null` means "no filter
+   * or no matches computed yet"; while an async matcher is pending this
+   * keeps the previous result set so rows do not flash empty.
+   */
+  #matchedItems: Array<T> | null = null;
+  /** Staleness token: bumped on every match refresh, guards async results. */
+  #matchSeq = 0;
   #selectList: SelectList | null = null;
   #selectedIndex = 0;
   #selectedValue: T | null = null;
@@ -645,6 +665,7 @@ export class Picker<T extends string> implements FormComponent {
     const index = this.#items.indexOf(value);
     if (index < 0) throw new Error(`Unknown picker value: ${value}`);
     this.#Filter.value = "";
+    this.#refreshMatches();
     this.#selectedIndex = index;
     this.#visibleCount = Math.max(this.#visibleCount, index + 1);
     this.#syncSelectList();
@@ -665,6 +686,7 @@ export class Picker<T extends string> implements FormComponent {
     ];
     this.#selectedIndex = 0;
     this.#selectedValue = null;
+    this.#refreshMatches();
     this.#syncSelectList();
     this.#syncFilter();
     return true;
@@ -685,6 +707,7 @@ export class Picker<T extends string> implements FormComponent {
       this.#Filter.value = nextFilter;
       this.#selectedIndex = 0;
       this.#selectedValue = null;
+      this.#refreshMatches();
       this.#syncSelectList();
       this.#syncFilter();
       this.tui.requestRender();
@@ -753,9 +776,62 @@ export class Picker<T extends string> implements FormComponent {
     return selectList;
   }
 
+  /**
+   * Recompute the match set for the active filter. Synchronous matchers
+   * resolve immediately; promise-returning matchers keep the previous
+   * `#matchedItems` visible until they settle, and only the newest
+   * generation may write back.
+   */
+  #refreshMatches() {
+    const filter = this.#Filter.value;
+    this.#matchSeq += 1;
+    const seq = this.#matchSeq;
+
+    if (filter === "") {
+      this.#matchedItems = null;
+      return;
+    }
+
+    let result: Array<T> | Promise<Array<T>>;
+    try {
+      result = this.#matchItems(this.#items, filter);
+    } catch {
+      this.#matchedItems = [];
+      return;
+    }
+
+    if (Array.isArray(result)) {
+      this.#matchedItems = result;
+      return;
+    }
+
+    void Promise.resolve(result).then(
+      (items) => {
+        if (seq !== this.#matchSeq) {
+          return;
+        }
+        this.#matchedItems = items;
+        this.#selectedIndex = 0;
+        this.#selectedValue = null;
+        this.#syncSelectList();
+        this.#syncFilter();
+        this.tui.requestRender();
+      },
+      () => {
+        if (seq !== this.#matchSeq) {
+          return;
+        }
+        this.#matchedItems = [];
+        this.#syncSelectList();
+        this.#syncFilter();
+        this.tui.requestRender();
+      },
+    );
+  }
+
   #getVisibleItems() {
     if (this.#Filter.value.length > 0) {
-      return this.#matchItems(this.#items, this.#Filter.value);
+      return this.#matchedItems ?? [];
     }
 
     return this.#items.slice(0, this.#visibleCount);
