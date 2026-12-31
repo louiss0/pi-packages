@@ -38,6 +38,7 @@
   },
   "dependencies": {
     "@juanibiapina/pi-extension-settings": "catalog:",
+    "rregex": "catalog:",
     "smol-toml": "catalog:"
   }
 }

@@ -45,6 +45,13 @@
         "command": "pnpm exec tsx ./scripts/create-extension.ts",
         "cwd": "{projectRoot}"
       }
+    },
+    "generate-detectors": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "pnpm exec tsx ./scripts/generate-secret-detectors.ts",
+        "cwd": "{projectRoot}"
+      }
     }
   },
   "tags": ["npm:public", "project:extension", "status:supported"]

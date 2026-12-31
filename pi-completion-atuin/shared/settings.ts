@@ -24,10 +24,37 @@ export interface AtuinCompletionSettings {
   maxInlineSuggestions: number;
 }
 
+/**
+ * History-storage privacy filters, mirroring the pinned upstream settings
+ * (`history_filter`, `cwd_filter`, `secrets_filter`,
+ * `strip_trailing_whitespace`, `store_failed` in Atuin 18.30.x
+ * `crates/atuin-client/src/settings.rs`).
+ *
+ * `historyFilter`/`cwdFilter` are Rust `regex`-crate sources evaluated
+ * through `rregex`; any match drops the entry. `secretsFilter` is the
+ * explicit opt-out for credential detection — when `false`, commands that
+ * look like they hold a secret are still stored (upstream
+ * `secrets_filter = false`), and builtin secret redaction is disabled while
+ * user `redact_patterns` still apply.
+ */
+export interface AtuinHistoryFilterSettings {
+  /** Regex sources matched against the command; any match drops the entry. */
+  historyFilter: string[];
+  /** Regex sources matched against the working directory; any match drops. */
+  cwdFilter: string[];
+  /** Drop commands that look like they hold a credential. Upstream default: true. */
+  secretsFilter: boolean;
+  /** Trim unescaped trailing spaces/tabs before storage. Upstream default: true. */
+  stripTrailingWhitespace: boolean;
+  /** Store commands that exited non-zero (upstream `store_failed`). Default: true. */
+  storeFailed: boolean;
+}
+
 /** Extension settings as consumed by shared implementation modules. */
 export interface AtuinExtensionSettings {
   backend: AtuinBackend;
   completion: AtuinCompletionSettings;
+  history: AtuinHistoryFilterSettings;
 }
 
 /** Spec-fixed defaults for every tunable extension setting. */
@@ -38,5 +65,12 @@ export const DEFAULT_ATUIN_EXTENSION_SETTINGS: AtuinExtensionSettings = {
     triggerAfterChars: 2,
     excludeFailedInline: true,
     maxInlineSuggestions: 10,
+  },
+  history: {
+    historyFilter: [],
+    cwdFilter: [],
+    secretsFilter: true,
+    stripTrailingWhitespace: true,
+    storeFailed: true,
   },
 };
