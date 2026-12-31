@@ -1,12 +1,20 @@
 /**
- * Production dependency wiring for `runLegacyLogin`: real filesystem, real
+ * Production dependency wiring for the account flows (`runLogin`,
+ * `runLegacyRegister`, `runAtuinLogout`): real filesystem, real
  * `node:sqlite` handles, global `fetch`, and the one-time backup writer.
  * Prompt and inspection surfaces stay injectable because they depend on the
  * calling extension context.
  */
 
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, renameSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  renameSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -17,6 +25,7 @@ import { createNodeMetaDeps } from "../state/meta";
 import type { AtuinStateSnapshot } from "../state/types";
 import type { HttpFetch } from "./http";
 import type { AtuinLoginDeps, LoginPrompts } from "./login";
+import type { AtuinLogoutDeps } from "./logout";
 
 let tempCounter = 0;
 
@@ -141,6 +150,32 @@ export function createNodeLoginDeps(input: NodeLoginDepsInput): AtuinLoginDeps {
     hostname: osHostname,
     now: () => Date.now(),
     sleep: defaultSleep,
+    ...input.overrides,
+  };
+}
+
+export interface NodeLogoutDepsInput {
+  notify: AtuinLogoutDeps["notify"];
+  inspectState: () => AtuinStateSnapshot;
+  overrides?: Partial<AtuinLogoutDeps>;
+}
+
+/** Real host dependencies for `runAtuinLogout`. */
+export function createNodeLogoutDeps(
+  input: NodeLogoutDepsInput,
+): AtuinLogoutDeps {
+  const inspectDeps = createNodeDeps();
+  const metaDeps = createNodeMetaDeps();
+  return {
+    env: process.env as Record<string, string | undefined>,
+    exists: inspectDeps.exists,
+    mkdir: metaDeps.mkdir,
+    openDatabase: metaDeps.openDatabase,
+    removeFile: (path) => {
+      unlinkSync(path);
+    },
+    notify: input.notify,
+    inspectState: input.inspectState,
     ...input.overrides,
   };
 }

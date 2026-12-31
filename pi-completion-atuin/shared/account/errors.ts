@@ -43,8 +43,18 @@ export type AtuinAccountErrorCode =
   | "account.version"
   /** The login request itself was rejected by the server. */
   | "account.login-failed"
+  /** Registration found the username already in use (GET /user 2xx). */
+  | "account.username-taken"
+  /** Registration password prompt returned empty. */
+  | "account.password-required"
+  /** Registration password confirmation did not match. */
+  | "account.password-mismatch"
+  /** No key file and no `ATUIN_ENCRYPTION_KEY` for `/atuin:key`. */
+  | "account.key-missing"
   /** meta.db could not be opened or written. */
-  | "account.meta";
+  | "account.meta"
+  /** Key file or plaintext history deletion failed during logout. */
+  | "account.local-state";
 
 export class AtuinAccountError extends Error {
   readonly code: AtuinAccountErrorCode;

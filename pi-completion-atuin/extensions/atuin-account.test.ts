@@ -1,13 +1,22 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 
-import piAtuinAccount from "./atuin-account";
+import piAtuinAccount, { type AtuinKeyOverlayInput } from "./atuin-account";
 import { accountError } from "../shared/account/errors";
+import { AtuinKey } from "../shared/crypto/key";
 import type { AtuinLoginDeps, LoginPrompts } from "../shared/account/login";
 import type {
   LoginOptions,
   LoginResult,
 } from "../shared/account/login-dispatch";
+import type {
+  LegacyRegisterOptions,
+  LegacyRegisterResult,
+} from "../shared/account/register";
+import type {
+  AtuinLogoutDeps,
+  AtuinLogoutResult,
+} from "../shared/account/logout";
 import { baseSnapshot } from "../test/snapshot-fixture";
 import { makeExtensionApi } from "../test/pi-mock";
 import type { AtuinBackend } from "../shared/settings";
@@ -394,5 +403,450 @@ describe("/atuin:login", () => {
     await expect(
       prompts.secret({ title: "pw", allowEmpty: true }),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("/atuin:register", () => {
+  const registerResult: LegacyRegisterResult = {
+    address: "https://sync.example.com/",
+    server: "sync.example.com",
+    protocol: "legacy",
+    key: "provided",
+    keyVerified: "remote",
+    configChanged: false,
+  };
+
+  it("registers the atuin:register command", () => {
+    const pi = makeExtensionApi();
+    piAtuinAccount(pi);
+    const registerCommand = pi.registerCommand as ReturnType<typeof vi.fn>;
+    expect(registerCommand).toHaveBeenCalledWith(
+      "atuin:register",
+      expect.objectContaining({ description: expect.any(String) }),
+    );
+  });
+
+  it("refuses to run without a UI surface", async () => {
+    const runRegister = vi.fn();
+    const command = registerAndGetHandler(
+      { readSetting: () => "auto", runRegister },
+      "atuin:register",
+    );
+    const ctx = makeCommandContext({ hasUI: false });
+    await command.handler("", ctx);
+    expect(runRegister).not.toHaveBeenCalled();
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("interactive"),
+      "error",
+    );
+  });
+
+  it("passes the address argument through and notifies the result", async () => {
+    const seen: { options?: LegacyRegisterOptions } = {};
+    const runRegister = vi.fn(
+      async (_deps: AtuinLoginDeps, options: LegacyRegisterOptions) => {
+        seen.options = options;
+        return registerResult;
+      },
+    );
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runRegister,
+        createLoginDeps: () => ({}) as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:register",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("  https://sync.example.com  ", ctx);
+    expect(seen.options).toEqual({
+      addressArg: "https://sync.example.com",
+    });
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("Registered on sync.example.com"),
+      "info",
+    );
+  });
+
+  it("omits the address option for bare /atuin:register", async () => {
+    const seen: { options?: LegacyRegisterOptions } = {};
+    const runRegister = vi.fn(
+      async (_deps: AtuinLoginDeps, options: LegacyRegisterOptions) => {
+        seen.options = options;
+        return registerResult;
+      },
+    );
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runRegister,
+        createLoginDeps: () => ({}) as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:register",
+    );
+    await command.handler("   ", makeCommandContext());
+    expect(seen.options).toEqual({});
+  });
+
+  it("maps AtuinAccountError to a notification and swallows it", async () => {
+    const runRegister = vi.fn(async () => {
+      throw accountError("account.username-taken", "username is taken");
+    });
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runRegister,
+        createLoginDeps: () => ({}) as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:register",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("", ctx);
+    expect(ctx.ui.notify).toHaveBeenCalledWith("username is taken", "error");
+  });
+
+  it("reports cancellation at info level", async () => {
+    const runRegister = vi.fn(async () => {
+      throw accountError("account.cancelled", "registration cancelled");
+    });
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runRegister,
+        createLoginDeps: () => ({}) as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:register",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("", ctx);
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      "registration cancelled",
+      "info",
+    );
+  });
+});
+
+describe("/atuin:logout", () => {
+  const logoutResult: AtuinLogoutResult = {
+    sessionsRemoved: true,
+    keyRemoved: true,
+    encryptionKeyEnvStillSet: false,
+    historyRowsDeleted: 3,
+    notes: [],
+  };
+
+  it("registers the atuin:logout command", () => {
+    const pi = makeExtensionApi();
+    piAtuinAccount(pi);
+    const registerCommand = pi.registerCommand as ReturnType<typeof vi.fn>;
+    expect(registerCommand).toHaveBeenCalledWith(
+      "atuin:logout",
+      expect.objectContaining({ description: expect.any(String) }),
+    );
+  });
+
+  it("runs the logout orchestrator with wired notify/inspect deps", async () => {
+    let capturedDeps: AtuinLogoutDeps | undefined;
+    let capturedInput:
+      | {
+          notify: AtuinLogoutDeps["notify"];
+          inspectState: () => unknown;
+        }
+      | undefined;
+    const runLogout = vi.fn(async (deps: AtuinLogoutDeps) => {
+      capturedDeps = deps;
+      return logoutResult;
+    });
+    const createLogoutDeps = vi.fn(
+      (input: {
+        notify: AtuinLogoutDeps["notify"];
+        inspectState: () => ReturnType<typeof baseSnapshot>;
+      }) => {
+        capturedInput = input;
+        return {} as AtuinLogoutDeps;
+      },
+    );
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runLogout,
+        createLogoutDeps,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:logout",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("", ctx);
+
+    expect(runLogout).toHaveBeenCalledOnce();
+    expect(capturedDeps).toBeDefined();
+    expect(capturedInput).toBeDefined();
+    // inspectState resolves through the shared inspector seam.
+    expect(capturedInput!.inspectState()).toEqual(baseSnapshot());
+    // notify routes to ctx.ui.notify.
+    capturedInput!.notify("hello", "info");
+    expect(ctx.ui.notify).toHaveBeenCalledWith("hello", "info");
+  });
+
+  it("notifies orchestrator errors", async () => {
+    const runLogout = vi.fn(async () => {
+      throw accountError("account.daemon-active", "daemon is running");
+    });
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runLogout,
+        createLogoutDeps: () => ({}) as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:logout",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("", ctx);
+    expect(ctx.ui.notify).toHaveBeenCalledWith("daemon is running", "error");
+  });
+});
+
+describe("/atuin:key", () => {
+  const KEY = AtuinKey.fromBytes(new Uint8Array(32).fill(7));
+  const material = {
+    mnemonic: KEY.toMnemonic(),
+    base64: KEY.encode(),
+  };
+
+  function keyResolution(overrides: Record<string, unknown> = {}) {
+    return {
+      material,
+      source: "key-file" as const,
+      envOverride: false,
+      ...overrides,
+    };
+  }
+
+  it("registers the atuin:key command", () => {
+    const pi = makeExtensionApi();
+    piAtuinAccount(pi);
+    const registerCommand = pi.registerCommand as ReturnType<typeof vi.fn>;
+    expect(registerCommand).toHaveBeenCalledWith(
+      "atuin:key",
+      expect.objectContaining({ description: expect.any(String) }),
+    );
+  });
+
+  it("refuses to run without a UI surface", async () => {
+    const resolveKey = vi.fn();
+    const command = registerAndGetHandler(
+      { readSetting: () => "auto", resolveKey },
+      "atuin:key",
+    );
+    const ctx = makeCommandContext({ hasUI: false });
+    await command.handler("", ctx);
+    expect(resolveKey).not.toHaveBeenCalled();
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("interactive"),
+      "error",
+    );
+  });
+
+  it("refuses to run outside the TUI", async () => {
+    const resolveKey = vi.fn();
+    const command = registerAndGetHandler(
+      { readSetting: () => "auto", resolveKey },
+      "atuin:key",
+    );
+    const ctx = makeCommandContext({ mode: "rpc" });
+    await command.handler("", ctx);
+    expect(resolveKey).not.toHaveBeenCalled();
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("TUI"),
+      "error",
+    );
+  });
+
+  it("presents the resolved material in the overlay and never notifies secrets", async () => {
+    const seen: { input?: AtuinKeyOverlayInput; copy?: unknown } = {};
+    const copyKey = vi.fn().mockResolvedValue(undefined);
+    const presentKey = vi.fn(
+      async (
+        _ctx: ExtensionCommandContext,
+        input: AtuinKeyOverlayInput,
+        copy: (text: string) => Promise<void>,
+      ) => {
+        seen.input = input;
+        seen.copy = copy;
+        return null;
+      },
+    );
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        inspectLoginState: () => baseSnapshot(),
+        resolveKey: () => keyResolution({ envOverride: true }),
+        presentKey,
+        copyKey,
+      },
+      "atuin:key",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("", ctx);
+
+    expect(presentKey).toHaveBeenCalledOnce();
+    expect(seen.input).toEqual({
+      material,
+      source: "key-file",
+      envOverride: true,
+      keyPath: "/home/u/.atuin/data/key",
+    });
+    expect(seen.copy).toBe(copyKey);
+    // No notification may carry secret material.
+    for (const call of (ctx.ui.notify as ReturnType<typeof vi.fn>).mock.calls) {
+      expect(String(call[0])).not.toContain(material.mnemonic.split(" ")[0]!);
+      expect(String(call[0])).not.toContain(material.base64);
+    }
+  });
+
+  it("resolves via keyDisplayDeps when no resolveKey seam is given", async () => {
+    const seen: { input?: AtuinKeyOverlayInput } = {};
+    const presentKey = vi.fn(
+      async (_ctx: ExtensionCommandContext, input: AtuinKeyOverlayInput) => {
+        seen.input = input;
+        return null;
+      },
+    );
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        inspectLoginState: () => baseSnapshot(),
+        keyDisplayDeps: {
+          env: {},
+          exists: (p) => p === "/home/u/.atuin/data/key",
+          readText: (p) =>
+            p === "/home/u/.atuin/data/key" ? KEY.encode() : undefined,
+        },
+        presentKey,
+      },
+      "atuin:key",
+    );
+    await command.handler("", makeCommandContext());
+    expect(seen.input?.source).toBe("key-file");
+    expect(seen.input?.material.mnemonic).toBe(material.mnemonic);
+  });
+
+  it("notifies resolution errors without opening the overlay", async () => {
+    const presentKey = vi.fn();
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        inspectLoginState: () => baseSnapshot(),
+        resolveKey: () => {
+          throw accountError("account.key-missing", "no key found");
+        },
+        presentKey,
+      },
+      "atuin:key",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("", ctx);
+    expect(presentKey).not.toHaveBeenCalled();
+    expect(ctx.ui.notify).toHaveBeenCalledWith("no key found", "error");
+  });
+
+  it("drives the real overlay: masked by default, reveal, base64 toggle, copy, copy-failure stays open", async () => {
+    const copyKey = vi.fn().mockResolvedValue(undefined);
+    let view:
+      | {
+          render(w: number): readonly string[];
+          handleInput(d: string): void;
+        }
+      | undefined;
+    let settled = false;
+    const requestRender = vi.fn();
+    const ctx = makeCommandContext();
+    (ctx.ui.custom as ReturnType<typeof vi.fn>).mockImplementation(
+      (
+        factory: (
+          tui: { requestRender(): void },
+          theme: { fg(c: string, t: string): string },
+          kb: unknown,
+          done: (v: null) => void,
+        ) => {
+          render(w: number): readonly string[];
+          handleInput(d: string): void;
+        },
+      ) =>
+        new Promise<null>((resolve) => {
+          view = factory(
+            { requestRender },
+            { fg: (_c: string, t: string) => t },
+            {},
+            (v) => resolve(v),
+          );
+        }),
+    );
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        inspectLoginState: () => baseSnapshot(),
+        resolveKey: () => keyResolution(),
+        copyKey,
+      },
+      "atuin:key",
+    );
+    const finished = command.handler("", ctx).then(() => {
+      settled = true;
+    });
+    await vi.waitFor(() => expect(view).toBeDefined());
+    const v = view!;
+
+    // Wide viewport so wrapped secret lines stay contiguous for assertions.
+    const W = 300;
+
+    // Masked by default: bullets, no mnemonic words, no base64.
+    const masked = v.render(W).join("\n");
+    expect(masked).toContain("•");
+    expect(masked).not.toContain(material.mnemonic.split(" ")[0]!);
+    expect(masked).not.toContain(material.base64);
+    expect(masked).toContain("[mnemonic]");
+
+    // Reveal shows the mnemonic.
+    v.handleInput("r");
+    expect(v.render(W).join("\n")).toContain(material.mnemonic);
+
+    // Toggle to base64 (still revealed).
+    v.handleInput("b");
+    const b64 = v.render(W).join("\n");
+    expect(b64).toContain("[base64]");
+    expect(b64).toContain(material.base64);
+
+    // Copy uses the currently displayed encoding.
+    v.handleInput("c");
+    await vi.waitFor(() =>
+      expect(copyKey).toHaveBeenCalledWith(material.base64),
+    );
+    await vi.waitFor(() =>
+      expect(v.render(W).join("\n")).toContain("copied base64"),
+    );
+    // requestRender fires in the copy promise's finally — copyInFlight is
+    // clear only after it, so wait before pressing "c" again.
+    await vi.waitFor(() => expect(requestRender).toHaveBeenCalledTimes(1));
+    expect(settled).toBe(false);
+
+    // Copy failure keeps the overlay open with an error status.
+    copyKey.mockRejectedValueOnce(new Error("no clipboard"));
+    v.handleInput("b"); // back to mnemonic
+    v.handleInput("c");
+    await vi.waitFor(() =>
+      expect(v.render(W).join("\n")).toContain("copy failed"),
+    );
+    expect(settled).toBe(false);
+
+    // Escape closes.
+    v.handleInput("\x1b");
+    await finished;
+    expect(settled).toBe(true);
   });
 });

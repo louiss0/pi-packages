@@ -1,14 +1,16 @@
 import { MaskedInput, type FormTheme } from "@code-fixer-23/pi-form-components";
-import type {
-  ExtensionAPI,
-  ExtensionCommandContext,
-  Theme,
+import {
+  copyToClipboard,
+  type ExtensionAPI,
+  type ExtensionCommandContext,
+  type Theme,
 } from "@earendil-works/pi-coding-agent";
 import {
   Container,
   Text,
   wrapTextWithAnsi,
   type Component,
+  type TUI,
 } from "@earendil-works/pi-tui";
 import {
   getSetting,
@@ -24,8 +26,26 @@ import {
 } from "../shared/account/login-dispatch";
 import type { AtuinLoginDeps, LoginPrompts } from "../shared/account/login";
 import {
+  resolveKeyDisplay,
+  type AtuinKeyDisplayResolution,
+  type AtuinKeyMaterial,
+  type KeyDisplayDeps,
+} from "../shared/account/key-display";
+import {
+  runAtuinLogout,
+  type AtuinLogoutDeps,
+  type AtuinLogoutResult,
+} from "../shared/account/logout";
+import {
+  runLegacyRegister,
+  type LegacyRegisterOptions,
+  type LegacyRegisterResult,
+} from "../shared/account/register";
+import {
   createNodeLoginDeps,
+  createNodeLogoutDeps,
   type NodeLoginDepsInput,
+  type NodeLogoutDepsInput,
 } from "../shared/account/node-deps";
 import {
   ATUIN_EXTENSION_SETTING_DEFINITIONS,
@@ -41,6 +61,9 @@ import { EXTENSION_NAME, type AtuinStateSnapshot } from "../shared/state/types";
 
 const COMMAND_NAME = "atuin";
 const LOGIN_COMMAND_NAME = "atuin:login";
+const REGISTER_COMMAND_NAME = "atuin:register";
+const LOGOUT_COMMAND_NAME = "atuin:logout";
+const KEY_COMMAND_NAME = "atuin:key";
 const STATUS_SUBCOMMAND = "status";
 
 /**
@@ -192,6 +215,180 @@ function createUiLoginPrompts(ctx: ExtensionCommandContext): LoginPrompts {
   };
 }
 
+// ---------------------------------------------------------------------------
+// /atuin:key — masked encryption-key overlay
+// ---------------------------------------------------------------------------
+
+/** Everything the overlay needs; carries secrets, never log or notify it. */
+export interface AtuinKeyOverlayInput {
+  material: AtuinKeyMaterial;
+  source: AtuinKeyDisplayResolution["source"];
+  envOverride: boolean;
+  keyPath: string;
+}
+
+export type AtuinKeyEncoding = "mnemonic" | "base64";
+
+/**
+ * Mask secret material for display: every non-whitespace character becomes a
+ * bullet. Whitespace is preserved so a mnemonic keeps its word count — the
+ * word identities themselves are never shown until explicit reveal.
+ */
+function maskSecretText(text: string): string {
+  return text.replace(/[^\s]/g, "•");
+}
+
+/**
+ * Masked key viewer: mnemonic by default with a base64 toggle, explicit
+ * reveal, and clipboard copy through Pi's `copyToClipboard`. Copy failures
+ * surface as an in-overlay status and never dismiss the view; secrets are
+ * never written to notifications or the transcript.
+ */
+class AtuinKeyView implements Component {
+  private encoding: AtuinKeyEncoding = "mnemonic";
+  private revealed = false;
+  private status: { text: string; error: boolean } | undefined;
+  private copyInFlight = false;
+
+  constructor(
+    private readonly tui: TUI,
+    private readonly theme: Theme,
+    private readonly input: AtuinKeyOverlayInput,
+    private readonly copy: (text: string) => Promise<void>,
+    private readonly done: (result: null) => void,
+  ) {}
+
+  private secretText(): string {
+    return this.encoding === "mnemonic"
+      ? this.input.material.mnemonic
+      : this.input.material.base64;
+  }
+
+  private sourceLine(): string {
+    return this.input.source === "key-file"
+      ? `key file (${this.input.keyPath})`
+      : "ATUIN_ENCRYPTION_KEY";
+  }
+
+  render(width: number): readonly string[] {
+    const inner = Math.max(20, width - 4);
+    const lines: string[] = [];
+    lines.push(this.theme.fg("accent", "Atuin encryption key"));
+    lines.push("");
+    lines.push(this.theme.fg("muted", `Source: ${this.sourceLine()}`));
+    if (this.input.envOverride) {
+      lines.push(
+        this.theme.fg(
+          "warning",
+          "ATUIN_ENCRYPTION_KEY is set but ignored — the stored key file takes precedence",
+        ),
+      );
+    }
+    lines.push("");
+    const active = this.encoding;
+    const inactive = this.encoding === "mnemonic" ? "base64" : "mnemonic";
+    lines.push(
+      `${this.theme.fg("accent", `[${active}]`)} ${this.theme.fg("muted", inactive)}`,
+    );
+    const shown = this.revealed
+      ? this.secretText()
+      : maskSecretText(this.secretText());
+    for (const line of wrapTextWithAnsi(shown, inner)) {
+      lines.push(`  ${line}`);
+    }
+    if (this.status !== undefined) {
+      lines.push("");
+      lines.push(
+        this.theme.fg(
+          this.status.error ? "error" : "success",
+          this.status.text,
+        ),
+      );
+    }
+    lines.push("");
+    lines.push(
+      this.theme.fg(
+        "muted",
+        "b toggle format · r reveal · c copy · Esc/q close",
+      ),
+    );
+    return lines;
+  }
+
+  handleInput(data: string): void {
+    if (data === "\x1b" || data === "q" || data === "Q") {
+      this.done(null);
+      return;
+    }
+    if (data === "b" || data === "B") {
+      this.encoding = this.encoding === "mnemonic" ? "base64" : "mnemonic";
+      this.status = undefined;
+      return;
+    }
+    if (data === "r" || data === "R") {
+      this.revealed = !this.revealed;
+      return;
+    }
+    if (data === "c" || data === "C") {
+      this.copyCurrent();
+    }
+  }
+
+  private copyCurrent(): void {
+    if (this.copyInFlight) return;
+    this.copyInFlight = true;
+    const label = this.encoding;
+    this.copy(this.secretText())
+      .then(() => {
+        this.status = {
+          text: `copied ${label} to the clipboard`,
+          error: false,
+        };
+      })
+      .catch((error: unknown) => {
+        const detail =
+          error instanceof Error && error.message.length > 0
+            ? `: ${error.message}`
+            : "";
+        // Copy failures stay in the overlay — the secret remains masked.
+        this.status = {
+          text: `copy failed${detail} — nothing was copied`,
+          error: true,
+        };
+      })
+      .finally(() => {
+        this.copyInFlight = false;
+        this.tui.requestRender();
+      });
+  }
+
+  invalidate(): void {
+    // Stateless render: nothing cached to invalidate.
+  }
+}
+
+const KEY_OVERLAY_OPTIONS = {
+  overlay: true,
+  overlayOptions: {
+    anchor: "center",
+    width: "80%",
+    maxHeight: "80%",
+    margin: 1,
+  },
+} as const;
+
+function presentAtuinKey(
+  ctx: ExtensionCommandContext,
+  input: AtuinKeyOverlayInput,
+  copy: (text: string) => Promise<void>,
+): Promise<unknown> {
+  return ctx.ui.custom<null>(
+    (tui, theme, _keybindings, done) =>
+      new AtuinKeyView(tui, theme, input, copy, () => done(null)),
+    KEY_OVERLAY_OPTIONS,
+  );
+}
+
 export type AtuinSettingReader = (
   extensionName: string,
   settingId: string,
@@ -213,10 +410,33 @@ export interface AtuinAccountExtensionDependencies {
     deps: AtuinLoginDeps,
     options: LoginOptions,
   ) => Promise<LoginResult>;
+  /** Registration orchestrator; defaults to the real `runLegacyRegister`. */
+  runRegister?: (
+    deps: AtuinLoginDeps,
+    options: LegacyRegisterOptions,
+  ) => Promise<LegacyRegisterResult>;
   /** Login dependency factory; defaults to `createNodeLoginDeps`. */
   createLoginDeps?: (input: NodeLoginDepsInput) => AtuinLoginDeps;
-  /** State inspection for login; defaults to direct inspection at `ctx.cwd`. */
+  /** State inspection for login/register/logout/key; defaults to direct
+   *  inspection at `ctx.cwd`. */
   inspectLoginState?: (backend: AtuinBackend) => AtuinStateSnapshot;
+  /** Logout orchestrator; defaults to the real `runAtuinLogout`. */
+  runLogout?: (deps: AtuinLogoutDeps) => Promise<AtuinLogoutResult>;
+  /** Logout dependency factory; defaults to `createNodeLogoutDeps`. */
+  createLogoutDeps?: (input: NodeLogoutDepsInput) => AtuinLogoutDeps;
+  /** Key resolution for `/atuin:key`; defaults to `resolveKeyDisplay` over
+   *  `keyDisplayDeps`. */
+  resolveKey?: (snapshot: AtuinStateSnapshot) => AtuinKeyDisplayResolution;
+  /** FS/env surface for the default key resolution. */
+  keyDisplayDeps?: KeyDisplayDeps;
+  /** Key overlay presenter; defaults to the real masked `AtuinKeyView`. */
+  presentKey?: (
+    ctx: ExtensionCommandContext,
+    input: AtuinKeyOverlayInput,
+    copy: (text: string) => Promise<void>,
+  ) => Promise<unknown>;
+  /** Clipboard sink for the key overlay; defaults to Pi's `copyToClipboard`. */
+  copyKey?: (text: string) => Promise<void>;
 }
 
 function resolveBackend(raw: string | undefined): AtuinBackend {
@@ -301,6 +521,54 @@ function loginResultMessage(result: LoginResult): string {
   );
 }
 
+function registerResultMessage(result: LegacyRegisterResult): string {
+  const verified =
+    result.keyVerified === "remote"
+      ? "verified against remote data"
+      : "remote verification unavailable (network) — sync may fail until connectivity returns";
+  const configNote = result.configChanged ? "; config.toml updated" : "";
+  return (
+    `Registered on ${result.server} (${result.protocol}): ` +
+    `key ${result.key}, ${verified}${configNote}`
+  );
+}
+
+/** Shared state inspector for the account commands (login, register,
+ *  logout, key). Defaults to direct inspection at `ctx.cwd`. */
+function accountStateInspector(
+  ctx: ExtensionCommandContext,
+  dependencies: AtuinAccountExtensionDependencies,
+  backend: AtuinBackend,
+): () => AtuinStateSnapshot {
+  const inspect =
+    dependencies.inspectLoginState ??
+    ((_backend: AtuinBackend) => {
+      const inspectDeps = createNodeDeps({ cwd: ctx.cwd });
+      return inspectAtuinState({ backend, deps: inspectDeps });
+    });
+  return () => inspect(backend);
+}
+
+function notifyAccountError(
+  ctx: ExtensionCommandContext,
+  error: unknown,
+  fallback: string,
+): void {
+  if (error instanceof AtuinAccountError) {
+    ctx.ui.notify(
+      error.message,
+      error.code === "account.cancelled" ? "info" : "error",
+    );
+    return;
+  }
+  ctx.ui.notify(
+    error instanceof Error && error.message.length > 0
+      ? error.message
+      : fallback,
+    "error",
+  );
+}
+
 async function runAtuinLogin(
   args: string,
   ctx: ExtensionCommandContext,
@@ -317,15 +585,9 @@ async function runAtuinLogin(
 
   try {
     const backend = readConfiguredBackend(ctx, dependencies);
-    const inspectState =
-      dependencies.inspectLoginState ??
-      (() => {
-        const inspectDeps = createNodeDeps({ cwd: ctx.cwd });
-        return inspectAtuinState({ backend, deps: inspectDeps });
-      });
     const deps = (dependencies.createLoginDeps ?? createNodeLoginDeps)({
       prompts: createUiLoginPrompts(ctx),
-      inspectState: () => inspectState(backend),
+      inspectState: accountStateInspector(ctx, dependencies, backend),
       overrides: {
         ...(ctx.signal !== undefined ? { cancelSignal: ctx.signal } : {}),
       },
@@ -333,30 +595,122 @@ async function runAtuinLogin(
     const result = await (dependencies.runLogin ?? runLogin)(deps, options);
     ctx.ui.notify(loginResultMessage(result), "info");
   } catch (error) {
-    if (error instanceof AtuinAccountError) {
-      ctx.ui.notify(
-        error.message,
-        error.code === "account.cancelled" ? "info" : "error",
-      );
-      return;
-    }
+    notifyAccountError(ctx, error, "Atuin login failed");
+  }
+}
+
+async function runAtuinRegister(
+  args: string,
+  ctx: ExtensionCommandContext,
+  dependencies: AtuinAccountExtensionDependencies,
+): Promise<void> {
+  if (!ctx.hasUI) {
     ctx.ui.notify(
-      error instanceof Error && error.message.length > 0
-        ? error.message
-        : "Atuin login failed",
+      `/${REGISTER_COMMAND_NAME} requires an interactive session`,
       "error",
     );
+    return;
+  }
+  const trimmed = args.trim();
+  const options: LegacyRegisterOptions =
+    trimmed === "" ? {} : { addressArg: trimmed };
+
+  try {
+    const backend = readConfiguredBackend(ctx, dependencies);
+    const deps = (dependencies.createLoginDeps ?? createNodeLoginDeps)({
+      prompts: createUiLoginPrompts(ctx),
+      inspectState: accountStateInspector(ctx, dependencies, backend),
+    });
+    const result = await (dependencies.runRegister ?? runLegacyRegister)(
+      deps,
+      options,
+    );
+    ctx.ui.notify(registerResultMessage(result), "info");
+  } catch (error) {
+    notifyAccountError(ctx, error, "Atuin registration failed");
+  }
+}
+
+async function runAtuinLogoutCommand(
+  ctx: ExtensionCommandContext,
+  dependencies: AtuinAccountExtensionDependencies,
+): Promise<void> {
+  try {
+    const backend = readConfiguredBackend(ctx, dependencies);
+    const deps = (dependencies.createLogoutDeps ?? createNodeLogoutDeps)({
+      notify: (message, level) => ctx.ui.notify(message, level),
+      inspectState: accountStateInspector(ctx, dependencies, backend),
+    });
+    // Destructive by design (spec: no confirmation) — the orchestrator
+    // fails closed on daemon/schema problems before mutating anything.
+    await (dependencies.runLogout ?? runAtuinLogout)(deps);
+  } catch (error) {
+    notifyAccountError(ctx, error, "Atuin logout failed");
+  }
+}
+
+function defaultKeyDisplayDeps(
+  ctx: ExtensionCommandContext,
+  dependencies: AtuinAccountExtensionDependencies,
+): KeyDisplayDeps {
+  if (dependencies.keyDisplayDeps !== undefined) {
+    return dependencies.keyDisplayDeps;
+  }
+  const inspectDeps = createNodeDeps({ cwd: ctx.cwd });
+  return {
+    env: inspectDeps.env,
+    exists: inspectDeps.exists,
+    readText: inspectDeps.readText,
+  };
+}
+
+async function runAtuinKey(
+  ctx: ExtensionCommandContext,
+  dependencies: AtuinAccountExtensionDependencies,
+): Promise<void> {
+  if (!ctx.hasUI) {
+    ctx.ui.notify(
+      `/${KEY_COMMAND_NAME} requires an interactive session`,
+      "error",
+    );
+    return;
+  }
+  // The masked overlay is a TUI component; other modes get a clean error.
+  if (ctx.mode !== "tui") {
+    ctx.ui.notify(`/${KEY_COMMAND_NAME} requires the interactive TUI`, "error");
+    return;
+  }
+  try {
+    const backend = readConfiguredBackend(ctx, dependencies);
+    const snapshot = accountStateInspector(ctx, dependencies, backend)();
+    const resolution =
+      dependencies.resolveKey !== undefined
+        ? dependencies.resolveKey(snapshot)
+        : resolveKeyDisplay(defaultKeyDisplayDeps(ctx, dependencies), snapshot);
+    const input: AtuinKeyOverlayInput = {
+      material: resolution.material,
+      source: resolution.source,
+      envOverride: resolution.envOverride,
+      keyPath: snapshot.config.keyPath,
+    };
+    const copy = dependencies.copyKey ?? copyToClipboard;
+    await (dependencies.presentKey ?? presentAtuinKey)(ctx, input, copy);
+    // Nothing is notified on success: the overlay itself is the surface and
+    // secret material must never reach notifications or the transcript.
+  } catch (error) {
+    notifyAccountError(ctx, error, "could not load the Atuin encryption key");
   }
 }
 
 /**
  * Pi extension entrypoint for the Atuin account lifecycle: register, login,
- * logout, key, password, and status surfaces.
+ * logout, key, and status surfaces.
  *
- * This ticket wires the `/atuin` status surface and `/atuin:login` legacy
- * login; the remaining account operations arrive with later tickets. All
- * inspection and orchestration logic lives in Pi-free modules under
- * `shared/`.
+ * `/atuin:register` and `/atuin:login` share the same key-verification flow;
+ * `/atuin:logout` is the destructive local reset (sessions + key file +
+ * plaintext history rows, encrypted records preserved); `/atuin:key` shows
+ * the encryption key in a masked overlay. All orchestration logic lives in
+ * Pi-free modules under `shared/`.
  */
 export default function piAtuinAccount(
   pi: ExtensionAPI,
@@ -387,6 +741,30 @@ export default function piAtuinAccount(
       "Log in to an Atuin sync server (legacy or Hub; optional 'hub'/'legacy' keyword and server URL)",
     handler: async (args, ctx) => {
       await runAtuinLogin(args, ctx, dependencies);
+    },
+  });
+
+  pi.registerCommand(REGISTER_COMMAND_NAME, {
+    description:
+      "Register a new account on an Atuin sync server (legacy; optional server URL argument)",
+    handler: async (args, ctx) => {
+      await runAtuinRegister(args, ctx, dependencies);
+    },
+  });
+
+  pi.registerCommand(LOGOUT_COMMAND_NAME, {
+    description:
+      "Log out of Atuin: delete sessions, the encryption key, and plaintext history rows (encrypted records are preserved)",
+    handler: async (_args, ctx) => {
+      await runAtuinLogoutCommand(ctx, dependencies);
+    },
+  });
+
+  pi.registerCommand(KEY_COMMAND_NAME, {
+    description:
+      "Show the Atuin encryption key in a masked overlay (mnemonic or base64, copy to clipboard)",
+    handler: async (_args, ctx) => {
+      await runAtuinKey(ctx, dependencies);
     },
   });
 }

@@ -1,27 +1,29 @@
 /**
- * Legacy login orchestration for `/atuin:login`, mirroring upstream
- * `crates/atuin/src/command/client/account/login.rs` (`run_legacy_login` +
- * `verify_key_against_remote`) at the pinned 18.30.x boundary.
+ * Login/registration orchestration for `/atuin:login` and `/atuin:register`,
+ * mirroring upstream `crates/atuin/src/command/client/account/login.rs` at
+ * the pinned 18.30.x boundary.
  *
- * Flow:
+ * Shared phases (used by the protocol dispatcher, the Hub flow, and the
+ * legacy-only register flow):
  * 1. Fail closed when a verified enabled daemon is running (daemon IPC is a
  *    later ticket; direct mutation beside it is unsafe).
  * 2. Server selection: optional address argument or prompt, explicit
  *    legacy/Hub choice for self-hosted servers, targeted `config.toml`
  *    rewrite of `sync_address`/`sync_protocol` only.
- * 3. Guards: Hub protocol unsupported (later ticket), existing legacy
- *    session requires logout first.
- * 4. Username/password prompts, then key resolution: `ATUIN_ENCRYPTION_KEY`
- *    when set, else an interactive prompt whose blank answer means "use the
- *    existing key file" or "generate a new one". A generated key is only a
- *    candidate until the remote verifies it.
- * 5. `POST /login`, then `meta.db` session save with a snapshot for rollback.
- * 6. Remote key verification against the record index; `WrongKey` retries
- *    with a freshly prompted key (never for scripted keys), transient
- *    failures finalize with a warning like upstream.
- * 7. The resolved key is persisted only after verification, through a plan
- *    that refuses to overwrite an undecodable key file or strand residual
- *    records it cannot decrypt.
+ * 3. Key resolution: `ATUIN_ENCRYPTION_KEY` when set, else an interactive
+ *    prompt whose blank answer means "use the existing key file" or
+ *    "generate a new one". A generated key is only a candidate until the
+ *    remote verifies it.
+ * 4. Session save with a `meta.db` snapshot for rollback, remote key
+ *    verification against the record index, `WrongKey` retries with a
+ *    freshly prompted key (never for scripted keys), and key persistence
+ *    only after verification — refusing to overwrite an undecodable key
+ *    file or strand residual records it cannot decrypt.
+ *
+ * `prepareLegacyAccountTarget` + `runSessionKeyFlow` are the legacy-only
+ * halves shared verbatim with `/atuin:register`; `resolveLoginTarget` /
+ * `applyLoginTarget` / `finalizeLoginSession` are the protocol-aware phases
+ * the `/atuin:login` dispatcher and the Hub flow build on.
  *
  * Cancellation or failure after the session save restores the prior meta
  * keys exactly — no half-authenticated state is left behind.
@@ -47,7 +49,11 @@ import {
 import type { SqliteReader } from "../state/store";
 import type { AtuinStateSnapshot } from "../state/types";
 import { AtuinAccountError, accountError } from "./errors";
-import { createLegacySyncClient, type HttpFetch } from "./http";
+import {
+  createLegacySyncClient,
+  type HttpFetch,
+  type LegacySyncClient,
+} from "./http";
 import {
   checkResidualRecords,
   type ResidualRecordsResult,
@@ -190,6 +196,73 @@ function isOfficialAddress(address: string): boolean {
   } catch {
     return false;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Shared preparation phases (daemon guard + config commit)
+// ---------------------------------------------------------------------------
+
+/**
+ * Fail closed when a verified enabled daemon is running; warn when it is
+ * enabled but stopped (it picks up the new session on its next start).
+ * Shared by every account flow's target preparation.
+ */
+function assertAccountDaemonStopped(
+  deps: AtuinLoginDeps,
+  snapshot: AtuinStateSnapshot,
+): void {
+  const { prompts } = deps;
+  const daemon = snapshot.daemon;
+  if (daemon.enabled && daemon.state !== "not-running") {
+    throw accountError(
+      "account.daemon-active",
+      daemon.state === "running"
+        ? "the Atuin daemon is enabled and appears to be running; key and session changes must go through the atuin CLI while it runs (daemon control arrives in a later release)"
+        : "the Atuin daemon is enabled but its state could not be verified; refusing to change key/session state directly",
+    );
+  }
+  if (daemon.enabled) {
+    prompts.notify(
+      "Atuin daemon is enabled but not running; it will pick up the new session on its next start",
+      "info",
+    );
+  }
+}
+
+/**
+ * Commit a targeted `config.toml` update: backup, atomic write, surface
+ * edit notes, and re-inspect. Returns the (possibly unchanged) snapshot and
+ * whether the file was rewritten.
+ */
+function commitServerTargetConfig(
+  deps: AtuinLoginDeps,
+  snapshot: AtuinStateSnapshot,
+  configUpdates: SyncConfigUpdates,
+): { snapshot: AtuinStateSnapshot; configChanged: boolean } {
+  const { prompts } = deps;
+  const configFile = snapshot.paths.configFile;
+  const existingConfig = deps.readText(configFile) ?? "";
+  const editPlan = planSyncConfigUpdate(existingConfig, configUpdates);
+  if (!editPlan.changed) {
+    return { snapshot, configChanged: false };
+  }
+
+  runBackup(deps, snapshot);
+  try {
+    deps.writeTextFile(configFile, editPlan.content);
+  } catch (error) {
+    throw accountError(
+      "account.config",
+      `could not write ${configFile}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      error,
+    );
+  }
+  for (const note of editPlan.notes) {
+    prompts.notify(`config.toml: ${note}`, "warning");
+  }
+  return { snapshot: deps.inspectState(), configChanged: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -383,6 +456,161 @@ async function resolveServerTarget(
   }
 
   return { requested: address, configUpdates, protocol };
+}
+
+/**
+ * Legacy-only server resolution for `/atuin:register` (and the legacy-only
+ * `runLegacyLogin` wrapper): identical address selection to
+ * `resolveServerTarget`, but the protocol is never a choice — Hub targets
+ * are rejected with `account.hub-unsupported` and a self-hosted pick always
+ * records an explicit `sync_protocol = "legacy"`.
+ */
+async function resolveLegacyServerTarget(
+  deps: AtuinLoginDeps,
+  snapshot: AtuinStateSnapshot,
+  addressArg: string | undefined,
+): Promise<{ requested: string; configUpdates: SyncConfigUpdates }> {
+  const cfg = snapshot.config;
+  const envAddressPinned = cfg.envOverrides.includes("ATUIN_SYNC_ADDRESS");
+  const envProtocolPinned = cfg.envOverrides.includes("ATUIN_SYNC_PROTOCOL");
+  const { prompts } = deps;
+
+  // -- Address -------------------------------------------------------------
+  let address: string;
+  if (envAddressPinned) {
+    if (addressArg !== undefined && addressArg.trim() !== "") {
+      prompts.notify(
+        "ATUIN_SYNC_ADDRESS is set; the address argument is ignored",
+        "warning",
+      );
+    }
+    prompts.notify(
+      "ATUIN_SYNC_ADDRESS is set; the environment pins the sync server",
+      "warning",
+    );
+    address = cfg.syncAddress;
+  } else if (addressArg !== undefined && addressArg.trim() !== "") {
+    const normalized = normalizeSyncAddress(addressArg);
+    if (normalized === undefined) {
+      throw accountError(
+        "account.invalid-address",
+        `"${addressArg}" is not a valid http(s) URL`,
+      );
+    }
+    address = normalized;
+  } else {
+    const options: { value: string; label: string }[] = [];
+    if (cfg.syncAddressValid) {
+      options.push({
+        value: "current",
+        label: `Current server (${hostOf(cfg.syncAddress)})`,
+      });
+    }
+    options.push({
+      value: "official",
+      label: "Atuin Cloud (official server)",
+    });
+    options.push({
+      value: "custom",
+      label: "Other / self-hosted server…",
+    });
+
+    const pick = await prompts.select({
+      title: "Atuin sync server",
+      options,
+    });
+    if (pick === undefined) throw cancelled();
+
+    if (pick === "current") {
+      const normalized = normalizeSyncAddress(cfg.syncAddress);
+      if (normalized === undefined) {
+        throw accountError(
+          "account.invalid-address",
+          `configured sync_address "${cfg.syncAddress}" is not a valid URL`,
+        );
+      }
+      address = normalized;
+    } else if (pick === "official") {
+      address = "https://api.atuin.sh/";
+    } else {
+      for (;;) {
+        const raw = await prompts.text({
+          title: "Sync server address",
+          placeholder: "https://sync.example.com",
+        });
+        if (raw === undefined) throw cancelled();
+        const normalized = normalizeSyncAddress(raw);
+        if (normalized !== undefined) {
+          address = normalized;
+          break;
+        }
+        prompts.notify(`"${raw}" is not a valid http(s) URL`, "warning");
+      }
+    }
+  }
+
+  // -- Protocol ------------------------------------------------------------
+  // Explicit `sync_protocol = "legacy"` is honored even for official origins
+  // (upstream `is_hub_sync` only infers Hub for `auto`).
+  if (envProtocolPinned) {
+    // The environment decides; cfg.protocol already reflects the merge.
+    if (cfg.protocol === "hub") {
+      throw accountError(
+        "account.hub-unsupported",
+        "ATUIN_SYNC_PROTOCOL selects the Hub protocol; Hub login arrives with a later ticket",
+      );
+    }
+    if (cfg.protocol !== "legacy") {
+      throw accountError(
+        "account.config",
+        `effective sync protocol is "${cfg.protocol}"; expected legacy`,
+      );
+    }
+  } else if (isOfficialAddress(address) && cfg.syncProtocol !== "legacy") {
+    throw accountError(
+      "account.hub-unsupported",
+      "the official Atuin server uses the Hub protocol; Hub login arrives with a later ticket",
+    );
+  } else if (!isOfficialAddress(address)) {
+    const pick = await prompts.select({
+      title: `Sync protocol for ${hostOf(address)}`,
+      options: [
+        {
+          value: "legacy",
+          label: "Legacy (username + password)",
+        },
+        {
+          value: "hub",
+          label: "Hub (browser sign-in — not yet available)",
+        },
+      ],
+    });
+    if (pick === undefined) throw cancelled();
+    if (pick !== "legacy") {
+      throw accountError(
+        "account.hub-unsupported",
+        "Hub login arrives with a later ticket; choose Legacy or a different server",
+      );
+    }
+  }
+  // Official address + explicit "legacy" sync_protocol falls through: the
+  // user already recorded a deliberate legacy choice upstream-style.
+
+  // -- Config updates ------------------------------------------------------
+  const configUpdates: SyncConfigUpdates = {};
+  if (!envAddressPinned) {
+    const current = cfg.syncAddressValid
+      ? normalizeSyncAddress(cfg.syncAddress)
+      : undefined;
+    if (current !== address) {
+      configUpdates.syncAddress = address;
+    }
+  }
+  if (!envProtocolPinned && cfg.syncProtocol !== "legacy") {
+    configUpdates.syncProtocol = "legacy";
+  }
+
+  return { requested: address, configUpdates };
 }
 
 // ---------------------------------------------------------------------------
@@ -729,26 +957,8 @@ export async function resolveLoginTarget(
   deps: AtuinLoginDeps,
   options: LoginOptions = {},
 ): Promise<LoginTargetResolution> {
-  const { prompts } = deps;
   const snapshot = deps.inspectState();
-
-  // -- Daemon guard --------------------------------------------------------
-  const daemon = snapshot.daemon;
-  if (daemon.enabled && daemon.state !== "not-running") {
-    throw accountError(
-      "account.daemon-active",
-      daemon.state === "running"
-        ? "the Atuin daemon is enabled and appears to be running; key and session changes must go through the atuin CLI while it runs (daemon control arrives in a later release)"
-        : "the Atuin daemon is enabled but its state could not be verified; refusing to change key/session state directly",
-    );
-  }
-  if (daemon.enabled) {
-    prompts.notify(
-      "Atuin daemon is enabled but not running; it will pick up the new session on its next start",
-      "info",
-    );
-  }
-
+  assertAccountDaemonStopped(deps, snapshot);
   const target = await resolveServerTarget(deps, snapshot, options);
   return { snapshot, target };
 }
@@ -764,31 +974,13 @@ export async function applyLoginTarget(
 ): Promise<PreparedLogin> {
   const { prompts } = deps;
   const { target } = resolution;
-  let snapshot = resolution.snapshot;
-
-  const configFile = snapshot.paths.configFile;
-  const existingConfig = deps.readText(configFile) ?? "";
-  const editPlan = planSyncConfigUpdate(existingConfig, target.configUpdates);
-  let configChanged = false;
-  if (editPlan.changed) {
-    runBackup(deps, snapshot);
-    try {
-      deps.writeTextFile(configFile, editPlan.content);
-    } catch (error) {
-      throw accountError(
-        "account.config",
-        `could not write ${configFile}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-        error,
-      );
-    }
-    configChanged = true;
-    for (const note of editPlan.notes) {
-      prompts.notify(`config.toml: ${note}`, "warning");
-    }
-    snapshot = deps.inspectState();
-  }
+  const committed = commitServerTargetConfig(
+    deps,
+    resolution.snapshot,
+    target.configUpdates,
+  );
+  const snapshot = committed.snapshot;
+  const configChanged = committed.configChanged;
 
   const effectiveAddress = normalizeSyncAddress(snapshot.config.syncAddress);
   if (effectiveAddress === undefined) {
@@ -821,6 +1013,82 @@ export async function applyLoginTarget(
     requestedAddress: target.requested,
     configChanged,
     protocol,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Shared legacy account-target preparation (login + register)
+// ---------------------------------------------------------------------------
+
+export interface PreparedLegacyAccountTarget {
+  /** Post-config-write snapshot (re-inspected when config.toml changed). */
+  snapshot: AtuinStateSnapshot;
+  /** Effective sync address after env/config resolution. */
+  effectiveAddress: string;
+  /** Display host for `effectiveAddress`. */
+  server: string;
+  configChanged: boolean;
+}
+
+/**
+ * Shared front half of the legacy-only account flows (`/atuin:register` and
+ * the legacy branch of `/atuin:login`): daemon guard, server selection
+ * without a Hub option, targeted `config.toml` update, and effective
+ * address/protocol validation. The auth-state guard stays with each caller —
+ * login refuses an existing legacy session while registration refuses any
+ * session.
+ */
+export async function prepareLegacyAccountTarget(
+  deps: AtuinLoginDeps,
+  addressArg: string | undefined,
+): Promise<PreparedLegacyAccountTarget> {
+  const { prompts } = deps;
+  const inspected = deps.inspectState();
+  assertAccountDaemonStopped(deps, inspected);
+  const target = await resolveLegacyServerTarget(deps, inspected, addressArg);
+  const committed = commitServerTargetConfig(
+    deps,
+    inspected,
+    target.configUpdates,
+  );
+  const snapshot = committed.snapshot;
+  const configChanged = committed.configChanged;
+
+  const effectiveAddress = normalizeSyncAddress(snapshot.config.syncAddress);
+  if (effectiveAddress === undefined) {
+    throw accountError(
+      "account.config",
+      `effective sync_address "${snapshot.config.syncAddress}" is not a valid URL`,
+    );
+  }
+  if (snapshot.config.protocol === "hub") {
+    throw accountError(
+      "account.hub-unsupported",
+      "the selected server resolves to the Hub protocol; Hub login arrives with a later ticket",
+    );
+  }
+  if (snapshot.config.protocol !== "legacy") {
+    throw accountError(
+      "account.config",
+      `effective sync protocol is "${snapshot.config.protocol}"; expected legacy`,
+    );
+  }
+  if (
+    !snapshot.config.envOverrides.includes("ATUIN_SYNC_ADDRESS") &&
+    effectiveAddress !== target.requested
+  ) {
+    prompts.notify(
+      `note: effective sync address is ${hostOf(effectiveAddress)} ` +
+        `(requested ${hostOf(target.requested)})`,
+      "info",
+    );
+  }
+
+  return {
+    snapshot,
+    effectiveAddress,
+    server: hostOf(effectiveAddress),
+    configChanged,
   };
 }
 
@@ -933,6 +1201,77 @@ export async function finalizeLoginSession(
 }
 
 // ---------------------------------------------------------------------------
+// Shared legacy key-verification flow (login + register)
+// ---------------------------------------------------------------------------
+
+export interface SessionKeyFlowOptions {
+  effectiveAddress: string;
+  configChanged: boolean;
+  /**
+   * Obtain a session token from the sync server — `client.login` for
+   * `/atuin:login`, `client.register` for `/atuin:register`.
+   */
+  createSession: (client: LegacySyncClient) => Promise<string>;
+}
+
+export interface SessionKeyFlowResult {
+  /** How the encryption key was obtained. */
+  key: LoginKeyKind;
+  /** `remote` = verified; `unreachable` = finalized anyway (upstream). */
+  keyVerified: "remote" | "unreachable";
+}
+
+/**
+ * Shared back half of the legacy account flows: key resolution, remote key
+ * verification with wrong-key retry, session persistence, and rollback on
+ * failure — delegated to `finalizeLoginSession`. Registration enters this
+ * exact flow after `POST /register` succeeds, per the spec's "successful
+ * registration enters the same login/key verification flow".
+ */
+export async function runSessionKeyFlow(
+  deps: AtuinLoginDeps,
+  snapshot: AtuinStateSnapshot,
+  options: SessionKeyFlowOptions,
+): Promise<SessionKeyFlowResult> {
+  // -- Key resolution -------------------------------------------------------
+  const resolvedKey = await resolveLoginKey(deps, snapshot);
+
+  // Early persist-plan check: fail before any network/session work when the
+  // resolved key obviously cannot be stored safely.
+  const earlyPlan = planKeyPersist(deps, {
+    keyPath: snapshot.config.keyPath,
+    key: resolvedKey.key,
+    recordStorePath: snapshot.config.recordStorePath,
+  });
+  if (earlyPlan.action === "error") {
+    throw accountError(earlyPlan.code, earlyPlan.message);
+  }
+
+  // -- Session --------------------------------------------------------------
+  const client = createLegacySyncClient({
+    syncAddress: options.effectiveAddress,
+    fetch: deps.fetch,
+    ...(deps.networkTimeoutMs !== undefined
+      ? { timeoutMs: deps.networkTimeoutMs }
+      : {}),
+  });
+  const session = await options.createSession(client);
+
+  const finalized = await finalizeLoginSession(deps, snapshot, {
+    saveAuth: (meta) => saveSessionToken(meta, session),
+    client,
+    sessionToken: session,
+    resolvedKey,
+  });
+
+  return {
+    key: finalized.kind,
+    keyVerified:
+      finalized.verified === "unreachable" ? "unreachable" : "remote",
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Legacy flow (username/password → POST /login → Token-auth record verify)
 // ---------------------------------------------------------------------------
 
@@ -976,44 +1315,20 @@ export async function runLegacySessionFlow(
   });
   if (password === undefined) throw cancelled();
 
-  // -- Key resolution ------------------------------------------------------
-  const resolvedKey = await resolveLoginKey(deps, snapshot);
-
-  // Early persist-plan check: fail before any network/session work when the
-  // resolved key obviously cannot be stored safely.
-  const earlyPlan = planKeyPersist(deps, {
-    keyPath: snapshot.config.keyPath,
-    key: resolvedKey.key,
-    recordStorePath: snapshot.config.recordStorePath,
-  });
-  if (earlyPlan.action === "error") {
-    throw accountError(earlyPlan.code, earlyPlan.message);
-  }
-
-  // -- Login ---------------------------------------------------------------
-  const client = createLegacySyncClient({
-    syncAddress: prepared.effectiveAddress,
-    fetch: deps.fetch,
-    ...(deps.networkTimeoutMs !== undefined
-      ? { timeoutMs: deps.networkTimeoutMs }
-      : {}),
-  });
-  const { session } = await client.login(username, password);
-
-  const finalized = await finalizeLoginSession(deps, snapshot, {
-    saveAuth: (meta) => saveSessionToken(meta, session),
-    client,
-    sessionToken: session,
-    resolvedKey,
+  // -- Shared key-verification flow ----------------------------------------
+  const flow = await runSessionKeyFlow(deps, snapshot, {
+    effectiveAddress: prepared.effectiveAddress,
+    configChanged: prepared.configChanged,
+    createSession: async (client) =>
+      (await client.login(username, password)).session,
   });
 
   return {
     address: prepared.effectiveAddress,
     server: hostOf(prepared.effectiveAddress),
     protocol: "legacy",
-    key: finalized.kind,
-    keyVerified:
-      finalized.verified === "unreachable" ? "unreachable" : "remote",
+    key: flow.key,
+    keyVerified: flow.keyVerified,
     configChanged: prepared.configChanged,
   };
 }
