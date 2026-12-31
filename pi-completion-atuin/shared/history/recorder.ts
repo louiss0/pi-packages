@@ -51,6 +51,7 @@ import {
 import { EXTENSION_NAME } from "../state/types";
 import { openRecordsStore, type RecordsStore } from "../records/store";
 import {
+  AUTHOR_KIND_AGENT,
   AUTHOR_KIND_USER,
   HISTORY_RECORD_TAG,
   HISTORY_RECORD_VERSION,
@@ -124,6 +125,46 @@ export interface ShellExecOperations {
 }
 
 // ---------------------------------------------------------------------------
+// Agent execution recording (issue #60)
+// ---------------------------------------------------------------------------
+
+/**
+ * A content-free notice about a command that was filtered out or whose
+ * record write failed. Deliberately carries only an enum drop reason or an
+ * already-redacted error detail — never command text, secrets, or matched
+ * patterns — so it is safe to aggregate and display.
+ */
+export type HistoryRecordNotice =
+  | { kind: "filtered"; reason: HistoryDropReason | null }
+  | { kind: "error"; detail: string };
+
+/** Receives structured notices instead of ready-made warning strings. */
+export type AgentNoticeReporter = (notice: HistoryRecordNotice) => void;
+
+/**
+ * One finished agent shell-tool execution, already correlated from Pi's
+ * tool lifecycle events (final `tool_result` input + `tool_execution_end`).
+ * Pi-free: the entrypoint/agent recorder adapts host events into this shape.
+ */
+export interface AgentCommandRecord {
+  /** Final command text (the `tool_result` input's `command`). */
+  command: string;
+  /** Real execution working directory. */
+  cwd: string;
+  /** Actual shell family: `"bash"` or `"powershell"`. */
+  shell: string;
+  /** Command start, unix nanoseconds — the history row timestamp. */
+  timestampNs: bigint;
+  /** Elapsed nanoseconds (the tool's measured execution time). */
+  durationNs: bigint;
+  /** Observed exit code; `null` when unobserved (stored as `-1`). */
+  exitCode: number | null;
+}
+
+/** Fixed agent identity recorded for tool executions (spec: author "pi"). */
+export const AGENT_HISTORY_AUTHOR = "pi";
+
+// ---------------------------------------------------------------------------
 // Recorder
 // ---------------------------------------------------------------------------
 
@@ -143,6 +184,18 @@ export interface HistoryRecorder {
     command: string,
     cwd: string,
   ): ShellExecOperations;
+  /**
+   * Record one finished agent shell-tool execution through the same
+   * filter → record-first → materialize pipeline as `wrapExec`, but with
+   * agent attribution: `author = "pi"`, `author_kind = agent`, the actual
+   * shell family, the real execution cwd, and no intent. `reporter`
+   * receives structured notices (for per-run aggregation); when omitted,
+   * notices become immediate redacted `deps.notify` warnings.
+   */
+  recordAgentExecution(
+    input: AgentCommandRecord,
+    reporter?: AgentNoticeReporter,
+  ): void;
   /** Release meta/record-store handles; safe to call repeatedly. */
   close(): void;
 }
@@ -365,13 +418,22 @@ export function createHistoryRecorder(
     );
   }
 
-  function warnError(error: unknown): void {
-    // Messages never include command text — the pipeline only handles
+  function warnError(detail: string): void {
+    // Details never include command text — the pipeline only handles
     // encoded records, store rows, and config paths.
     deps.notify(
-      `${EXTENSION_NAME}: failed to record command history: ${errorMessage(error)}`,
+      `${EXTENSION_NAME}: failed to record command history: ${detail}`,
       "warning",
     );
+  }
+
+  /** Default notice sink: immediate redacted warnings via `deps.notify`. */
+  function defaultReporter(notice: HistoryRecordNotice): void {
+    if (notice.kind === "filtered") {
+      warnDrop(notice.reason);
+    } else {
+      warnError(notice.detail);
+    }
   }
 
   function ensureStores(): LazyStores {
@@ -507,7 +569,27 @@ export function createHistoryRecorder(
     exitCode: number | null;
   }
 
-  function recordFinished(exec: FinishedExecution): void {
+  /** Author/intent/shell attribution resolved against the session parts. */
+  interface HistoryAttribution {
+    author: string;
+    authorKind: number;
+    intent: string | undefined;
+    shell: string;
+  }
+
+  type AttributionFor = (parts: SessionParts) => HistoryAttribution;
+
+  /**
+   * Shared write path for user `!` commands and agent tool executions:
+   * storage filter → record-first encrypted append → plaintext
+   * materialization. `attribution` decides who the row is attributed to;
+   * `reporter` receives structured notices (default: immediate warnings).
+   */
+  function recordFinished(
+    exec: FinishedExecution,
+    attribution: AttributionFor,
+    reporter: AgentNoticeReporter,
+  ): void {
     if (closed) return;
     try {
       const exit = exec.exitCode ?? UNKNOWN_EXIT;
@@ -517,7 +599,7 @@ export function createHistoryRecorder(
         exit,
       });
       if (!evaluation.store || evaluation.command === null) {
-        warnDrop(evaluation.reason);
+        reporter({ kind: "filtered", reason: evaluation.reason });
         return;
       }
 
@@ -527,6 +609,7 @@ export function createHistoryRecorder(
       const { history } = ensureStores();
       const parts = sessionContext();
       const durationNs = exec.endedAtNs - exec.startedAtNs;
+      const who = attribution(parts);
 
       const fields: HistoryRecordFields = {
         id: uuidSimple(deps.generateId()),
@@ -537,10 +620,10 @@ export function createHistoryRecorder(
         cwd: exec.cwd,
         session: parts.session,
         cmdOrigin: parts.cmdOrigin,
-        author: parts.author,
-        intent: parts.intent,
-        shell: shellName,
-        authorKind: AUTHOR_KIND_USER,
+        author: who.author,
+        intent: who.intent,
+        shell: who.shell,
+        authorKind: who.authorKind,
       };
 
       // Record-first: the encrypted records.db row is authoritative; the
@@ -562,9 +645,17 @@ export function createHistoryRecorder(
         authorKind: fields.authorKind,
       });
     } catch (error) {
-      warnError(error);
+      reporter({ kind: "error", detail: errorMessage(error) });
     }
   }
+
+  /** User `!` attribution: session-resolved author/intent, user kind. */
+  const userAttribution: AttributionFor = (parts) => ({
+    author: parts.author,
+    authorKind: AUTHOR_KIND_USER,
+    intent: parts.intent,
+    shell: shellName,
+  });
 
   function wrapExec(
     ops: ShellExecOperations,
@@ -580,13 +671,17 @@ export function createHistoryRecorder(
         try {
           const result = await ops.exec(execCommand, execCwd, options);
           if (!abortedAtStart) {
-            recordFinished({
-              command,
-              cwd,
-              startedAtNs,
-              endedAtNs: deps.nowNs(),
-              exitCode: result.exitCode,
-            });
+            recordFinished(
+              {
+                command,
+                cwd,
+                startedAtNs,
+                endedAtNs: deps.nowNs(),
+                exitCode: result.exitCode,
+              },
+              userAttribution,
+              defaultReporter,
+            );
           }
           return result;
         } catch (error) {
@@ -594,18 +689,48 @@ export function createHistoryRecorder(
           // unknown — record the -1 sentinel. Other throws mean the command
           // never completed (e.g. missing cwd) and are not recorded.
           if (!abortedAtStart && options?.signal?.aborted === true) {
-            recordFinished({
-              command,
-              cwd,
-              startedAtNs,
-              endedAtNs: deps.nowNs(),
-              exitCode: null,
-            });
+            recordFinished(
+              {
+                command,
+                cwd,
+                startedAtNs,
+                endedAtNs: deps.nowNs(),
+                exitCode: null,
+              },
+              userAttribution,
+              defaultReporter,
+            );
           }
           throw error;
         }
       },
     };
+  }
+
+  function recordAgentExecution(
+    input: AgentCommandRecord,
+    reporter?: AgentNoticeReporter,
+  ): void {
+    // Agent attribution is fixed by spec: author "pi", author_kind agent,
+    // the actual shell family, real cwd, and never an inferred intent —
+    // ATUIN_HISTORY_AUTHOR/INTENT env overrides apply to user commands only.
+    const attribution: AttributionFor = () => ({
+      author: AGENT_HISTORY_AUTHOR,
+      authorKind: AUTHOR_KIND_AGENT,
+      intent: undefined,
+      shell: input.shell,
+    });
+    recordFinished(
+      {
+        command: input.command,
+        cwd: input.cwd,
+        startedAtNs: input.timestampNs,
+        endedAtNs: input.timestampNs + input.durationNs,
+        exitCode: input.exitCode,
+      },
+      attribution,
+      reporter ?? defaultReporter,
+    );
   }
 
   function close(): void {
@@ -632,6 +757,7 @@ export function createHistoryRecorder(
   return {
     status: "ready",
     wrapExec,
+    recordAgentExecution,
     close,
   };
 }
@@ -641,6 +767,7 @@ function makeDisabled(detail: string): HistoryRecorder {
     status: "disabled",
     detail,
     wrapExec: (ops) => ops,
+    recordAgentExecution: () => undefined,
     close: () => undefined,
   };
 }

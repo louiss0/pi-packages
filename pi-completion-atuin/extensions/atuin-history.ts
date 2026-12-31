@@ -6,6 +6,11 @@ import {
 } from "@earendil-works/pi-coding-agent";
 
 import {
+  createAgentExecutionRecorder,
+  type AgentExecutionRecorder,
+  type CreateAgentExecutionRecorderInput,
+} from "../shared/history/agent-recorder";
+import {
   createHistoryRecorder,
   createNodeHistoryRecorderDeps,
   type HistoryRecorder,
@@ -22,24 +27,37 @@ export interface AtuinHistoryExtensionDependencies {
   createRecorder?: (input: { deps: HistoryRecorderDeps }) => HistoryRecorder;
   /** Pi's local bash backend; injectable for tests. */
   createOperations?: () => BashOperations;
+  /** Agent tool-execution recorder; injectable for tests. */
+  createAgentRecorder?: (
+    input: CreateAgentExecutionRecorderInput,
+  ) => AgentExecutionRecorder;
 }
 
 interface ActiveSession {
   recorder: HistoryRecorder;
   operations: BashOperations;
+  agent: AgentExecutionRecorder;
 }
 
 /**
- * Pi extension entrypoint for Atuin user shell-command recording.
+ * Pi extension entrypoint for Atuin history recording.
  *
  * On `session_start` it resolves the recorder once (config inspection,
  * login/key gates, storage-filter compilation — all inside
- * `shared/history/recorder.ts`). On `user_bash` it returns Pi's normal
- * local `BashOperations` wrapped so the FINAL edited command text is
- * recorded after execution: encrypted record-first into `records.db`,
- * then plaintext materialization into `history.db`. Recording is fully
- * transparent and fail-open — filter drops and store errors surface as
- * redacted warnings and never touch shell execution.
+ * `shared/history/recorder.ts`) plus the agent execution recorder. Two
+ * recording surfaces share that one write path and one Atuin session:
+ *
+ * - `user_bash`: returns Pi's normal local `BashOperations` wrapped so the
+ *   FINAL edited `!` command text is recorded after execution;
+ * - `tool_execution_start`/`tool_result`/`tool_execution_end` (plus
+ *   `agent_start`/`agent_end` for warning aggregation): records every
+ *   executed bash/powershell tool call — nested `parentToolCallId` calls
+ *   included — with agent attribution, in every Pi mode.
+ *
+ * Recording is fully transparent and fail-open — filter drops and store
+ * errors surface as redacted warnings (immediate for user commands, one
+ * aggregated warning per agent run, interactive mode only) and never touch
+ * command or tool execution.
  */
 export default function piAtuinHistory(
   pi: ExtensionAPI,
@@ -65,7 +83,21 @@ export default function piAtuinHistory(
     const operations = (
       dependencies.createOperations ?? createLocalBashOperations
     )();
-    active = { recorder, operations };
+    const agent = (
+      dependencies.createAgentRecorder ?? createAgentExecutionRecorder
+    )({
+      recorder,
+      nowNs: deps.nowNs,
+      notify: (message, level) => {
+        // Interactive-only warnings: print/json headless output is a
+        // no-op UI anyway, and RPC notify would contaminate the protocol
+        // stream — gate on the interactive mode explicitly.
+        if (ctx.mode === "tui") {
+          ctx.ui.notify(message, level);
+        }
+      },
+    });
+    active = { recorder, operations, agent };
   });
 
   pi.on("user_bash", (event) => {
@@ -83,7 +115,32 @@ export default function piAtuinHistory(
     };
   });
 
+  // -- agent shell tool recording -------------------------------------------
+  // The shared recorder gates on login/key/filter state; these handlers
+  // only adapt Pi events to the Pi-free tracker.
+
+  pi.on("tool_execution_start", (event) => {
+    active?.agent.onToolExecutionStart(event);
+  });
+
+  pi.on("tool_result", (event) => {
+    active?.agent.onToolResult(event);
+  });
+
+  pi.on("tool_execution_end", (event, ctx) => {
+    active?.agent.onToolExecutionEnd(event, ctx.cwd);
+  });
+
+  pi.on("agent_start", () => {
+    active?.agent.onAgentRunStart();
+  });
+
+  pi.on("agent_end", () => {
+    active?.agent.onAgentRunEnd();
+  });
+
   pi.on("session_shutdown", () => {
+    active?.agent.close();
     active?.recorder.close();
     active = undefined;
   });
