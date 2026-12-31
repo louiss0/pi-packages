@@ -9,8 +9,16 @@ export type AtuinAccountErrorCode =
   | "account.cancelled"
   /** A verified enabled Atuin daemon is running; direct mutation refused. */
   | "account.daemon-active"
-  /** The selected server speaks the Hub protocol; Hub login is a later ticket. */
+  /** The selected server speaks the Hub protocol but this flow is legacy-only. */
   | "account.hub-unsupported"
+  /** The resolved sync protocol does not match the requested login flow. */
+  | "account.protocol-mismatch"
+  /** A credential is not an `atapi_`-prefixed Hub API token. */
+  | "account.token-invalid"
+  /** The Hub reported the sign-in or token attempt as failed. */
+  | "account.auth-failed"
+  /** Browser sign-in polling exceeded the ten-minute window. */
+  | "account.auth-timeout"
   /** A legacy session already exists; logout first. */
   | "account.already-logged-in"
   /** The server address argument or prompt produced an invalid URL. */

@@ -52,7 +52,11 @@ import {
   checkResidualRecords,
   type ResidualRecordsResult,
 } from "./local-records";
-import { verifyKeyAgainstRemote, type RemoteKeyVerdict } from "./remote-verify";
+import {
+  verifyKeyAgainstRemote,
+  type RemoteKeyVerdict,
+  type RemoteRecordClient,
+} from "./remote-verify";
 
 // ---------------------------------------------------------------------------
 // Prompts (Pi-free; the entrypoint adapts ctx.ui.*)
@@ -101,12 +105,35 @@ export interface AtuinLoginDeps {
   backup: BackupDeps;
   randomBytes?: RandomBytesFn;
   networkTimeoutMs?: number;
+  /**
+   * Opens `url` in a visible browser for Hub sign-in; returns `false` when
+   * no browser the user can see is available (SSH, headless) so the caller
+   * must display the URL itself. Production wiring lives in `node-deps.ts`.
+   */
+  openBrowser?(url: string): boolean;
+  /** Hostname reported to the Hub in CLI-code sign-in requests. */
+  hostname?(): string;
+  /** Clock for the Hub sign-in poll deadline; tests inject a fake. */
+  now?(): number;
+  /** Sleep between Hub sign-in polls; tests inject an instant one. */
+  sleep?(ms: number): Promise<void>;
+  /** Aborts the Hub browser sign-in poll; aborting stores no auth state. */
+  cancelSignal?: AbortSignal;
 }
 
-export interface LegacyLoginOptions {
+export interface LoginOptions {
   /** Optional server address (`/atuin:login <url>`). */
   addressArg?: string;
+  /**
+   * Explicit `hub`/`legacy` protocol request (the `/atuin:login hub|legacy`
+   * keyword). An `ATUIN_SYNC_PROTOCOL` pin still wins, and an explicit
+   * `sync_protocol` value on an official origin is honored unless `hub` is
+   * requested — self-hosted servers always get an explicit choice.
+   */
+  protocolHint?: "legacy" | "hub";
 }
+
+export type LegacyLoginOptions = LoginOptions;
 
 export type LoginKeyKind = "existing" | "generated" | "provided" | "env";
 
@@ -133,7 +160,7 @@ const OFFICIAL_ORIGINS = new Set([
   new URL("https://hub.atuin.sh").origin,
 ]);
 
-function cancelled(): AtuinAccountError {
+export function cancelled(): AtuinAccountError {
   return accountError("account.cancelled", "login cancelled");
 }
 
@@ -149,7 +176,7 @@ function normalizeSyncAddress(raw: string): string | undefined {
   }
 }
 
-function hostOf(address: string): string {
+export function hostOf(address: string): string {
   try {
     return new URL(address).host;
   } catch {
@@ -169,22 +196,27 @@ function isOfficialAddress(address: string): boolean {
 // Server selection
 // ---------------------------------------------------------------------------
 
-interface ServerTarget {
+export interface ServerTarget {
   /** The address the user asked for (normalized); may differ from the
    *  effective address when env pins override config. */
   requested: string;
   configUpdates: SyncConfigUpdates;
+  /** The resolved protocol choice — always explicit, never guessed for
+   *  self-hosted servers. */
+  protocol: "legacy" | "hub";
 }
 
 async function resolveServerTarget(
   deps: AtuinLoginDeps,
   snapshot: AtuinStateSnapshot,
-  addressArg: string | undefined,
+  options: LoginOptions,
 ): Promise<ServerTarget> {
   const cfg = snapshot.config;
   const envAddressPinned = cfg.envOverrides.includes("ATUIN_SYNC_ADDRESS");
   const envProtocolPinned = cfg.envOverrides.includes("ATUIN_SYNC_PROTOCOL");
   const { prompts } = deps;
+  const addressArg = options.addressArg;
+  const hint = options.protocolHint;
 
   // -- Address -------------------------------------------------------------
   let address: string;
@@ -261,28 +293,49 @@ async function resolveServerTarget(
   }
 
   // -- Protocol ------------------------------------------------------------
-  // Explicit `sync_protocol = "legacy"` is honored even for official origins
-  // (upstream `is_hub_sync` only infers Hub for `auto`).
+  // The choice is always explicit: an `ATUIN_SYNC_PROTOCOL` pin, an explicit
+  // `sync_protocol` config value on an official origin, a `hub`/`legacy`
+  // argument hint, the wizard prompt for self-hosted servers, or Hub
+  // inference for official origins — never a silent guess.
+  let protocol: "legacy" | "hub";
   if (envProtocolPinned) {
     // The environment decides; cfg.protocol already reflects the merge.
-    if (cfg.protocol === "hub") {
-      throw accountError(
-        "account.hub-unsupported",
-        "ATUIN_SYNC_PROTOCOL selects the Hub protocol; Hub login arrives with a later ticket",
+    if (hint !== undefined) {
+      prompts.notify(
+        `ATUIN_SYNC_PROTOCOL pins the sync protocol; ignoring the "${hint}" protocol request`,
+        "warning",
       );
     }
-    if (cfg.protocol !== "legacy") {
+    if (cfg.protocol === "hub") {
+      protocol = "hub";
+    } else if (cfg.protocol === "legacy") {
+      protocol = "legacy";
+    } else {
       throw accountError(
         "account.config",
-        `effective sync protocol is "${cfg.protocol}"; expected legacy`,
+        `effective sync protocol is "${cfg.protocol}"; expected legacy or hub`,
       );
     }
-  } else if (isOfficialAddress(address) && cfg.syncProtocol !== "legacy") {
-    throw accountError(
-      "account.hub-unsupported",
-      "the official Atuin server uses the Hub protocol; Hub login arrives with a later ticket",
-    );
-  } else if (!isOfficialAddress(address)) {
+  } else if (isOfficialAddress(address)) {
+    // Official origins default to Hub (upstream `is_hub_sync` inference);
+    // an explicit `sync_protocol = "legacy"` config value keeps the legacy
+    // flow, and a `legacy` hint does the same for this login. A `hub` hint
+    // overrides a stale explicit-legacy config because the user just asked
+    // for Hub — the config write below records the new choice.
+    if (cfg.syncProtocol === "legacy" && hint !== "hub") {
+      protocol = "legacy";
+    } else {
+      protocol = hint === "legacy" ? "legacy" : "hub";
+    }
+  } else if (hint !== undefined) {
+    // Self-hosted + explicit keyword: the user's choice, no prompt needed.
+    protocol = hint;
+  } else if (cfg.syncProtocol === "hub" || cfg.syncProtocol === "legacy") {
+    // An explicit `sync_protocol` in config.toml is itself the explicit
+    // choice — it was set deliberately (possibly for this very server), so
+    // no wizard prompt is needed. `auto` still falls through to the prompt.
+    protocol = cfg.syncProtocol;
+  } else {
     const pick = await prompts.select({
       title: `Sync protocol for ${hostOf(address)}`,
       options: [
@@ -292,20 +345,13 @@ async function resolveServerTarget(
         },
         {
           value: "hub",
-          label: "Hub (browser sign-in — not yet available)",
+          label: "Hub (browser sign-in or API token)",
         },
       ],
     });
     if (pick === undefined) throw cancelled();
-    if (pick !== "legacy") {
-      throw accountError(
-        "account.hub-unsupported",
-        "Hub login arrives with a later ticket; choose Legacy or a different server",
-      );
-    }
+    protocol = pick === "hub" ? "hub" : "legacy";
   }
-  // Official address + explicit "legacy" sync_protocol falls through: the
-  // user already recorded a deliberate legacy choice upstream-style.
 
   // -- Config updates ------------------------------------------------------
   const configUpdates: SyncConfigUpdates = {};
@@ -317,18 +363,33 @@ async function resolveServerTarget(
       configUpdates.syncAddress = address;
     }
   }
-  if (!envProtocolPinned && cfg.syncProtocol !== "legacy") {
-    configUpdates.syncProtocol = "legacy";
+  if (!envProtocolPinned) {
+    // Write `sync_protocol` only when the protocol that would take effect
+    // under the *current* setting (applied to the new address) differs from
+    // the resolved choice. `auto` already infers official→hub and
+    // self-hosted→legacy, so matching cases keep `auto` and its flexibility;
+    // an `unknown` value always gets repaired by the resolved choice.
+    const effectiveUnderCurrent =
+      cfg.syncProtocol === "auto"
+        ? isOfficialAddress(address)
+          ? ("hub" as const)
+          : ("legacy" as const)
+        : cfg.syncProtocol === "unknown"
+          ? undefined
+          : cfg.syncProtocol;
+    if (effectiveUnderCurrent !== protocol) {
+      configUpdates.syncProtocol = protocol;
+    }
   }
 
-  return { requested: address, configUpdates };
+  return { requested: address, configUpdates, protocol };
 }
 
 // ---------------------------------------------------------------------------
 // Key resolution + persistence plan
 // ---------------------------------------------------------------------------
 
-interface ResolvedLoginKey {
+export interface ResolvedLoginKey {
   key: AtuinKey;
   kind: LoginKeyKind;
   /** True when the key came from `ATUIN_ENCRYPTION_KEY` (no wrong-key retry). */
@@ -406,7 +467,7 @@ async function promptForKey(
   }
 }
 
-async function resolveLoginKey(
+export async function resolveLoginKey(
   deps: AtuinLoginDeps,
   snapshot: AtuinStateSnapshot,
 ): Promise<ResolvedLoginKey> {
@@ -594,7 +655,7 @@ interface RetryOutcome {
  */
 async function retryWrongKey(
   deps: AtuinLoginDeps,
-  client: ReturnType<typeof createLegacySyncClient>,
+  client: RemoteRecordClient,
   session: string,
 ): Promise<RetryOutcome | undefined> {
   const { prompts } = deps;
@@ -637,18 +698,41 @@ async function retryWrongKey(
   }
 }
 
-/**
- * Run the legacy login flow end to end. Throws `AtuinAccountError` on any
- * failure or cancellation; returns a secret-free result on success.
- */
-export async function runLegacyLogin(
-  deps: AtuinLoginDeps,
-  options: LegacyLoginOptions = {},
-): Promise<LegacyLoginResult> {
-  const { prompts } = deps;
-  let snapshot = deps.inspectState();
+// ---------------------------------------------------------------------------
+// Shared login preparation (inspect → daemon guard → server/protocol → config)
+// ---------------------------------------------------------------------------
 
-  // -- 1. Daemon guard ----------------------------------------------------
+export interface LoginTargetResolution {
+  /** State snapshot taken before any config write. */
+  snapshot: AtuinStateSnapshot;
+  target: ServerTarget;
+}
+
+export interface PreparedLogin {
+  /** State snapshot after the config.toml commit (re-inspected). */
+  snapshot: AtuinStateSnapshot;
+  /** Effective sync address after env/config resolution. */
+  effectiveAddress: string;
+  /** The address the user asked for (normalized). */
+  requestedAddress: string;
+  configChanged: boolean;
+  /** Effective sync protocol after the config commit. */
+  protocol: AtuinStateSnapshot["config"]["protocol"];
+}
+
+/**
+ * Phase 1 of every login flow: inspect state, fail closed on a live daemon,
+ * and resolve the server + protocol through prompts. Performs no writes —
+ * callers assert the resolved protocol before committing config.
+ */
+export async function resolveLoginTarget(
+  deps: AtuinLoginDeps,
+  options: LoginOptions = {},
+): Promise<LoginTargetResolution> {
+  const { prompts } = deps;
+  const snapshot = deps.inspectState();
+
+  // -- Daemon guard --------------------------------------------------------
   const daemon = snapshot.daemon;
   if (daemon.enabled && daemon.state !== "not-running") {
     throw accountError(
@@ -665,8 +749,22 @@ export async function runLegacyLogin(
     );
   }
 
-  // -- 2. Server selection + config ----------------------------------------
-  const target = await resolveServerTarget(deps, snapshot, options.addressArg);
+  const target = await resolveServerTarget(deps, snapshot, options);
+  return { snapshot, target };
+}
+
+/**
+ * Phase 2: commit the targeted `config.toml` update, re-inspect, and
+ * validate the effective address/protocol. Protocol-specific flows assert
+ * `prepared.protocol` themselves — this only rejects unusable targets.
+ */
+export async function applyLoginTarget(
+  deps: AtuinLoginDeps,
+  resolution: LoginTargetResolution,
+): Promise<PreparedLogin> {
+  const { prompts } = deps;
+  const { target } = resolution;
+  let snapshot = resolution.snapshot;
 
   const configFile = snapshot.paths.configFile;
   const existingConfig = deps.readText(configFile) ?? "";
@@ -699,16 +797,11 @@ export async function runLegacyLogin(
       `effective sync_address "${snapshot.config.syncAddress}" is not a valid URL`,
     );
   }
-  if (snapshot.config.protocol === "hub") {
-    throw accountError(
-      "account.hub-unsupported",
-      "the selected server resolves to the Hub protocol; Hub login arrives with a later ticket",
-    );
-  }
-  if (snapshot.config.protocol !== "legacy") {
+  const protocol = snapshot.config.protocol;
+  if (protocol === "unknown") {
     throw accountError(
       "account.config",
-      `effective sync protocol is "${snapshot.config.protocol}"; expected legacy`,
+      `effective sync protocol is "unknown"; expected legacy or hub`,
     );
   }
   if (
@@ -722,78 +815,79 @@ export async function runLegacyLogin(
     );
   }
 
-  // -- 3. Auth guard --------------------------------------------------------
-  if (snapshot.auth.state === "legacy") {
-    throw accountError(
-      "account.already-logged-in",
-      "already logged in to this Atuin server; remove the session from meta.db or use the Atuin CLI to log out first",
-    );
-  }
+  return {
+    snapshot,
+    effectiveAddress,
+    requestedAddress: target.requested,
+    configChanged,
+    protocol,
+  };
+}
 
-  // -- 4. Credentials -------------------------------------------------------
-  const usernameRaw = await prompts.text({ title: "Atuin username" });
-  if (usernameRaw === undefined) throw cancelled();
-  const username = usernameRaw.trim();
-  if (username === "") {
-    throw accountError("account.username-required", "username is required");
-  }
-  const password = await prompts.secret({
-    title: "Atuin password",
-    allowEmpty: true,
-  });
-  if (password === undefined) throw cancelled();
+// ---------------------------------------------------------------------------
+// Shared session finalization (save → remote verify → persist key)
+// ---------------------------------------------------------------------------
 
-  // -- 5. Key resolution ----------------------------------------------------
-  const resolvedKey = await resolveLoginKey(deps, snapshot);
+export interface LoginSessionFinalization {
+  /** Persist the auth material into meta.db — the legacy `session` key or
+   *  the Hub `hub_session`/`hub_user_id` pair. Runs inside the rollback
+   *  window opened by `snapshotAuthState`. */
+  saveAuth(meta: MetaDb): void;
+  /** Record-index client for remote key verification (`Token` or `Bearer`). */
+  client: RemoteRecordClient;
+  /** Credential sent on record requests (session token or Hub API token). */
+  sessionToken: string;
+  resolvedKey: ResolvedLoginKey;
+}
 
-  // Early persist-plan check: fail before any network/session work when the
-  // resolved key obviously cannot be stored safely.
-  const earlyPlan = planKeyPersist(deps, {
-    keyPath: snapshot.config.keyPath,
-    key: resolvedKey.key,
-    recordStorePath: snapshot.config.recordStorePath,
-  });
-  if (earlyPlan.action === "error") {
-    throw accountError(earlyPlan.code, earlyPlan.message);
-  }
+export interface FinalizedLoginSession {
+  key: AtuinKey;
+  kind: LoginKeyKind;
+  verified: RemoteKeyVerdict;
+}
 
-  // -- 6. Login --------------------------------------------------------------
-  const client = createLegacySyncClient({
-    syncAddress: effectiveAddress,
-    fetch: deps.fetch,
-    ...(deps.networkTimeoutMs !== undefined
-      ? { timeoutMs: deps.networkTimeoutMs }
-      : {}),
-  });
-  const { session } = await client.login(username, password);
-
-  // -- 7. Session save (snapshot for rollback) --------------------------------
+/**
+ * Save the session, verify the resolved key against the remote record index,
+ * run the wrong-key retry loop, and persist the key — the tail shared by the
+ * legacy and Hub flows. Any failure after the session save restores the
+ * prior auth keys exactly: no half-authenticated state is left behind.
+ */
+export async function finalizeLoginSession(
+  deps: AtuinLoginDeps,
+  snapshot: AtuinStateSnapshot,
+  input: LoginSessionFinalization,
+): Promise<FinalizedLoginSession> {
+  const { prompts } = deps;
   const meta = openMeta(deps, snapshot.config.metaDbPath);
   const priorAuth = snapshotAuthState(meta);
   let sessionSaved = false;
   try {
-    saveSessionToken(meta, session);
+    input.saveAuth(meta);
     sessionSaved = true;
 
-    // -- 8. Remote key verification + persist ----------------------------------
+    // -- Remote key verification + persist ----------------------------------
     let verdict = await verifyKeyAgainstRemote(
-      client,
-      session,
-      resolvedKey.key,
+      input.client,
+      input.sessionToken,
+      input.resolvedKey.key,
     );
 
-    let finalKey = resolvedKey.key;
-    let finalKind = resolvedKey.kind;
+    let finalKey = input.resolvedKey.key;
+    let finalKind = input.resolvedKey.kind;
 
     if (verdict === "wrong-key") {
-      if (resolvedKey.scripted) {
+      if (input.resolvedKey.scripted) {
         // Upstream KeyRetry::Never: scripted keys get no retry prompt.
         throw accountError(
           "account.wrong-key",
           "ATUIN_ENCRYPTION_KEY does not match the server's data; session rolled back",
         );
       }
-      const retried = await retryWrongKey(deps, client, session);
+      const retried = await retryWrongKey(
+        deps,
+        input.client,
+        input.sessionToken,
+      );
       if (retried === undefined) {
         throw accountError(
           "account.wrong-key",
@@ -816,14 +910,7 @@ export async function runLegacyLogin(
 
     await persistKey(deps, snapshot, finalKey);
 
-    return {
-      address: effectiveAddress,
-      server: hostOf(effectiveAddress),
-      protocol: "legacy",
-      key: finalKind,
-      keyVerified: verdict === "unreachable" ? "unreachable" : "remote",
-      configChanged,
-    };
+    return { key: finalKey, kind: finalKind, verified: verdict };
   } catch (error) {
     if (sessionSaved) {
       try {
@@ -843,4 +930,114 @@ export async function runLegacyLogin(
   } finally {
     meta.close();
   }
+}
+
+// ---------------------------------------------------------------------------
+// Legacy flow (username/password → POST /login → Token-auth record verify)
+// ---------------------------------------------------------------------------
+
+/**
+ * Run the legacy credential + session flow for an already-prepared target.
+ * Exported for the protocol dispatcher; `runLegacyLogin` wraps it with the
+ * legacy-only protocol assertion.
+ */
+export async function runLegacySessionFlow(
+  deps: AtuinLoginDeps,
+  prepared: PreparedLogin,
+): Promise<LegacyLoginResult> {
+  const { prompts } = deps;
+  const snapshot = prepared.snapshot;
+
+  if (prepared.protocol !== "legacy") {
+    throw accountError(
+      "account.config",
+      `effective sync protocol is "${prepared.protocol}"; expected legacy`,
+    );
+  }
+
+  // -- Auth guard ----------------------------------------------------------
+  if (snapshot.auth.state === "legacy") {
+    throw accountError(
+      "account.already-logged-in",
+      "already logged in to this Atuin server; remove the session from meta.db or use the Atuin CLI to log out first",
+    );
+  }
+
+  // -- Credentials ---------------------------------------------------------
+  const usernameRaw = await prompts.text({ title: "Atuin username" });
+  if (usernameRaw === undefined) throw cancelled();
+  const username = usernameRaw.trim();
+  if (username === "") {
+    throw accountError("account.username-required", "username is required");
+  }
+  const password = await prompts.secret({
+    title: "Atuin password",
+    allowEmpty: true,
+  });
+  if (password === undefined) throw cancelled();
+
+  // -- Key resolution ------------------------------------------------------
+  const resolvedKey = await resolveLoginKey(deps, snapshot);
+
+  // Early persist-plan check: fail before any network/session work when the
+  // resolved key obviously cannot be stored safely.
+  const earlyPlan = planKeyPersist(deps, {
+    keyPath: snapshot.config.keyPath,
+    key: resolvedKey.key,
+    recordStorePath: snapshot.config.recordStorePath,
+  });
+  if (earlyPlan.action === "error") {
+    throw accountError(earlyPlan.code, earlyPlan.message);
+  }
+
+  // -- Login ---------------------------------------------------------------
+  const client = createLegacySyncClient({
+    syncAddress: prepared.effectiveAddress,
+    fetch: deps.fetch,
+    ...(deps.networkTimeoutMs !== undefined
+      ? { timeoutMs: deps.networkTimeoutMs }
+      : {}),
+  });
+  const { session } = await client.login(username, password);
+
+  const finalized = await finalizeLoginSession(deps, snapshot, {
+    saveAuth: (meta) => saveSessionToken(meta, session),
+    client,
+    sessionToken: session,
+    resolvedKey,
+  });
+
+  return {
+    address: prepared.effectiveAddress,
+    server: hostOf(prepared.effectiveAddress),
+    protocol: "legacy",
+    key: finalized.kind,
+    keyVerified:
+      finalized.verified === "unreachable" ? "unreachable" : "remote",
+    configChanged: prepared.configChanged,
+  };
+}
+
+/**
+ * Run the legacy login flow end to end. Throws `AtuinAccountError` on any
+ * failure or cancellation; returns a secret-free result on success.
+ *
+ * Legacy-only: a target that resolves to the Hub protocol is rejected before
+ * any config write — the protocol dispatcher (`runLogin`) routes Hub targets
+ * to the Hub flow instead.
+ */
+export async function runLegacyLogin(
+  deps: AtuinLoginDeps,
+  options: LegacyLoginOptions = {},
+): Promise<LegacyLoginResult> {
+  const resolution = await resolveLoginTarget(deps, options);
+  if (resolution.target.protocol === "hub") {
+    throw accountError(
+      "account.hub-unsupported",
+      "the selected server uses the Hub protocol — Hub sign-in is handled by " +
+        "the Hub login flow (/atuin:login detects it automatically)",
+    );
+  }
+  const prepared = await applyLoginTarget(deps, resolution);
+  return runLegacySessionFlow(deps, prepared);
 }

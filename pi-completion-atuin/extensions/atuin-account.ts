@@ -18,12 +18,11 @@ import {
 
 import { AtuinAccountError } from "../shared/account/errors";
 import {
-  runLegacyLogin,
-  type AtuinLoginDeps,
-  type LegacyLoginOptions,
-  type LegacyLoginResult,
-  type LoginPrompts,
-} from "../shared/account/login";
+  runLogin,
+  type LoginOptions,
+  type LoginResult,
+} from "../shared/account/login-dispatch";
+import type { AtuinLoginDeps, LoginPrompts } from "../shared/account/login";
 import {
   createNodeLoginDeps,
   type NodeLoginDepsInput,
@@ -209,11 +208,11 @@ export interface AtuinAccountExtensionDependencies {
     text: string,
   ) => Promise<unknown>;
   createDeps?: () => AtuinInspectDeps;
-  /** Login orchestrator; defaults to the real `runLegacyLogin`. */
+  /** Login orchestrator; defaults to the protocol-dispatching `runLogin`. */
   runLogin?: (
     deps: AtuinLoginDeps,
-    options: LegacyLoginOptions,
-  ) => Promise<LegacyLoginResult>;
+    options: LoginOptions,
+  ) => Promise<LoginResult>;
   /** Login dependency factory; defaults to `createNodeLoginDeps`. */
   createLoginDeps?: (input: NodeLoginDepsInput) => AtuinLoginDeps;
   /** State inspection for login; defaults to direct inspection at `ctx.cwd`. */
@@ -267,14 +266,37 @@ async function runAtuinStatus(
   }
 }
 
-function loginResultMessage(result: LegacyLoginResult): string {
+/**
+ * Parse `/atuin:login` arguments: an optional leading `hub`/`legacy`
+ * keyword selects the protocol explicitly; the remainder is the server
+ * address. Bare `/atuin:login` leaves both to the wizard.
+ */
+function parseLoginArgs(args: string): LoginOptions {
+  const tokens = args
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t !== "");
+  if (tokens.length === 0) return {};
+  const first = tokens[0]!.toLowerCase();
+  if (first === "hub" || first === "legacy") {
+    const rest = tokens.slice(1).join(" ").trim();
+    return rest === ""
+      ? { protocolHint: first }
+      : { protocolHint: first, addressArg: rest };
+  }
+  return { addressArg: tokens.join(" ").trim() };
+}
+
+function loginResultMessage(result: LoginResult): string {
   const verified =
     result.keyVerified === "remote"
       ? "verified against remote data"
       : "remote verification unavailable (network) — sync may fail until connectivity returns";
   const configNote = result.configChanged ? "; config.toml updated" : "";
+  const methodNote =
+    result.protocol === "hub" ? ` via ${result.authMethod}` : "";
   return (
-    `Logged in to ${result.server} (${result.protocol}): ` +
+    `Logged in to ${result.server} (${result.protocol}${methodNote}): ` +
     `key ${result.key}, ${verified}${configNote}`
   );
 }
@@ -291,9 +313,7 @@ async function runAtuinLogin(
     );
     return;
   }
-  const trimmed = args.trim();
-  const options: LegacyLoginOptions =
-    trimmed === "" ? {} : { addressArg: trimmed };
+  const options = parseLoginArgs(args);
 
   try {
     const backend = readConfiguredBackend(ctx, dependencies);
@@ -306,11 +326,11 @@ async function runAtuinLogin(
     const deps = (dependencies.createLoginDeps ?? createNodeLoginDeps)({
       prompts: createUiLoginPrompts(ctx),
       inspectState: () => inspectState(backend),
+      overrides: {
+        ...(ctx.signal !== undefined ? { cancelSignal: ctx.signal } : {}),
+      },
     });
-    const result = await (dependencies.runLogin ?? runLegacyLogin)(
-      deps,
-      options,
-    );
+    const result = await (dependencies.runLogin ?? runLogin)(deps, options);
     ctx.ui.notify(loginResultMessage(result), "info");
   } catch (error) {
     if (error instanceof AtuinAccountError) {
@@ -364,7 +384,7 @@ export default function piAtuinAccount(
 
   pi.registerCommand(LOGIN_COMMAND_NAME, {
     description:
-      "Log in to an Atuin sync server (legacy username/password; optional server URL argument)",
+      "Log in to an Atuin sync server (legacy or Hub; optional 'hub'/'legacy' keyword and server URL)",
     handler: async (args, ctx) => {
       await runAtuinLogin(args, ctx, dependencies);
     },

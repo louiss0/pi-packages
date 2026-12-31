@@ -3,12 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import piAtuinAccount from "./atuin-account";
 import { accountError } from "../shared/account/errors";
+import type { AtuinLoginDeps, LoginPrompts } from "../shared/account/login";
 import type {
-  AtuinLoginDeps,
-  LegacyLoginOptions,
-  LegacyLoginResult,
-  LoginPrompts,
-} from "../shared/account/login";
+  LoginOptions,
+  LoginResult,
+} from "../shared/account/login-dispatch";
 import { baseSnapshot } from "../test/snapshot-fixture";
 import { makeExtensionApi } from "../test/pi-mock";
 import type { AtuinBackend } from "../shared/settings";
@@ -121,7 +120,7 @@ describe("piAtuinAccount", () => {
 });
 
 describe("/atuin:login", () => {
-  const loginResult: LegacyLoginResult = {
+  const loginResult: LoginResult = {
     address: "https://sync.example.com/",
     server: "sync.example.com",
     protocol: "legacy",
@@ -156,9 +155,9 @@ describe("/atuin:login", () => {
   });
 
   it("passes the address argument through and notifies the result", async () => {
-    const seen: { options?: LegacyLoginOptions } = {};
+    const seen: { options?: LoginOptions } = {};
     const runLogin = vi.fn(
-      async (_deps: AtuinLoginDeps, options: LegacyLoginOptions) => {
+      async (_deps: AtuinLoginDeps, options: LoginOptions) => {
         seen.options = options;
         return loginResult;
       },
@@ -184,9 +183,9 @@ describe("/atuin:login", () => {
   });
 
   it("omits the address option for bare /atuin:login", async () => {
-    const seen: { options?: LegacyLoginOptions } = {};
+    const seen: { options?: LoginOptions } = {};
     const runLogin = vi.fn(
-      async (_deps: AtuinLoginDeps, options: LegacyLoginOptions) => {
+      async (_deps: AtuinLoginDeps, options: LoginOptions) => {
         seen.options = options;
         return loginResult;
       },
@@ -202,6 +201,63 @@ describe("/atuin:login", () => {
     );
     await command.handler("   ", makeCommandContext());
     expect(seen.options).toEqual({});
+  });
+
+  it("parses the hub/legacy keyword as an explicit protocol hint", async () => {
+    const seen: LoginOptions[] = [];
+    const runLogin = vi.fn(
+      async (_deps: AtuinLoginDeps, options: LoginOptions) => {
+        seen.push(options);
+        return loginResult;
+      },
+    );
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runLogin,
+        createLoginDeps: () => ({}) as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:login",
+    );
+
+    await command.handler("hub https://sync.example.com", makeCommandContext());
+    await command.handler("legacy", makeCommandContext());
+    await command.handler("Hub", makeCommandContext());
+
+    expect(seen).toEqual([
+      { protocolHint: "hub", addressArg: "https://sync.example.com" },
+      { protocolHint: "legacy" },
+      { protocolHint: "hub" },
+    ]);
+  });
+
+  it("includes the auth method in the Hub result message", async () => {
+    const hubResult: LoginResult = {
+      address: "https://api.atuin.sh/",
+      server: "api.atuin.sh",
+      protocol: "hub",
+      authMethod: "browser",
+      key: "existing",
+      keyVerified: "remote",
+      configChanged: false,
+    };
+    const runLogin = vi.fn(async () => hubResult);
+    const command = registerAndGetHandler(
+      {
+        readSetting: () => "auto",
+        runLogin,
+        createLoginDeps: () => ({}) as never,
+        inspectLoginState: () => baseSnapshot(),
+      },
+      "atuin:login",
+    );
+    const ctx = makeCommandContext();
+    await command.handler("", ctx);
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("(hub via browser)"),
+      "info",
+    );
   });
 
   it("maps AtuinAccountError to a notification and swallows it", async () => {
