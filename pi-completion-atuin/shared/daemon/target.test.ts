@@ -75,11 +75,13 @@ describe("locateDaemonTransport", () => {
   });
 
   it("uses the pidfile-recorded socket without ATUIN_HOME, even when stale", async () => {
+    // Real v1 pidfiles encode paths with upstream's AutoOsString converter:
+    // `{"Utf8": "…"}`, not a bare string (see parsePidfile).
     const pidfile =
       "4321\nv1\n" +
       JSON.stringify({
         version: "18.30.0",
-        socket_path: "/recorded/atuin.sock",
+        socket_path: { Utf8: "/recorded/atuin.sock" },
       });
     const result = await locateDaemonTransport(
       input({
@@ -99,7 +101,7 @@ describe("locateDaemonTransport", () => {
       "4321\nv1\n" +
       JSON.stringify({
         version: "18.30.0",
-        socket_path: "/recorded/atuin.sock",
+        socket_path: { Utf8: "/recorded/atuin.sock" },
       });
     const deps = {
       exists: (path: string) => path === BASE.pidfilePath,
@@ -177,7 +179,9 @@ describe("locateDaemonTransport", () => {
         readText: (path) =>
           path === BASE.pidfilePath
             ? "1\nv1\n" +
-              JSON.stringify({ socket_path: "/recorded/atuin.sock" })
+              JSON.stringify({
+                socket_path: { Utf8: "/recorded/atuin.sock" },
+              })
             : undefined,
       }),
     );

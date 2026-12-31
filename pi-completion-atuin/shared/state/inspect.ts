@@ -169,6 +169,14 @@ export interface PidfileInfo {
  * ```
  *
  * Older daemons wrote `<pid>` then a version line; those still yield a pid.
+ *
+ * Path fields (`socket_path`, `program`) use upstream's `AutoOsString`
+ * serde_with converter (`atuin-common/src/string/auto_os_string.rs`): a
+ * UTF-8 path serializes as `{"Utf8": "…"}` — not a bare string — and a
+ * non-UTF-8 path as `{"NonUtf8": {"Unix": [bytes]}}` / `{"NonUtf8":
+ * {"Windows": "…"}}`. Bare strings are still accepted for pidfiles written
+ * by other tools; `NonUtf8` paths cannot be represented faithfully as a JS
+ * string and decode to `undefined`.
  */
 export function parsePidfile(contents: string): PidfileInfo | undefined {
   const lines = contents.split("\n");
@@ -193,17 +201,34 @@ export function parsePidfile(contents: string): PidfileInfo | undefined {
       version?: unknown;
       socket_path?: unknown;
     };
+    const socketPath = decodeAutoOsString(info.socket_path);
     return {
       pid,
       v1: true,
       ...(typeof info.version === "string" ? { version: info.version } : {}),
-      ...(typeof info.socket_path === "string" && info.socket_path !== ""
-        ? { socketPath: info.socket_path }
-        : {}),
+      ...(socketPath !== undefined ? { socketPath } : {}),
     };
   } catch {
     return { pid, v1: true };
   }
+}
+
+/**
+ * Decode an `AutoOsString`-encoded pidfile path field: `{"Utf8": "…"}` (the
+ * shape real daemons write), a bare string, or `null`/absent. `NonUtf8`
+ * encodings yield `undefined` — a JS string cannot carry arbitrary OS bytes.
+ */
+function decodeAutoOsString(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "object" && value !== null) {
+    const utf8 = (value as { Utf8?: unknown }).Utf8;
+    if (typeof utf8 === "string") {
+      return utf8;
+    }
+  }
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------

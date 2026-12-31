@@ -289,9 +289,15 @@ describe("inspectAtuinState — daemon", () => {
   it("reports a live daemon from a v1 pidfile", () => {
     mkdirSync(dataDir, { recursive: true });
     const socketPath = join(atuinDir, "custom.sock");
+    // Real daemons encode `socket_path` with upstream's AutoOsString
+    // converter: `{"Utf8": "…"}`, not a bare string.
     writeFileSync(
       join(dataDir, "atuin-daemon.pid"),
-      `${process.pid}\nv1\n${JSON.stringify({ version: "18.30.0", socket_path: socketPath })}\n`,
+      `${process.pid}\nv1\n${JSON.stringify({
+        version: "18.30.0",
+        socket_path: { Utf8: socketPath },
+        program: { Utf8: "/usr/local/bin/atuin" },
+      })}\n`,
     );
     const snapshot = inspect();
     expect(snapshot.daemon.state).toBe("running");
@@ -315,6 +321,27 @@ describe("inspectAtuinState — daemon", () => {
       v1: false,
     });
     expect(parsePidfile("not-a-pid\nv1\n{}")).toBeUndefined();
+  });
+
+  it("decodes AutoOsString-encoded pidfile paths", () => {
+    const pidfile = (socketPath: unknown) =>
+      `${process.pid}\nv1\n${JSON.stringify({ socket_path: socketPath })}`;
+    // The shape a real v18.30.x daemon writes.
+    expect(
+      parsePidfile(pidfile({ Utf8: "/tmp/atuin-1000/atuin.sock" })),
+    ).toEqual({
+      pid: process.pid,
+      v1: true,
+      socketPath: "/tmp/atuin-1000/atuin.sock",
+    });
+    // Bare strings (other writers) and null/absent values.
+    expect(parsePidfile(pidfile("/tmp/bare.sock"))?.socketPath).toBe(
+      "/tmp/bare.sock",
+    );
+    expect(parsePidfile(pidfile(null))?.socketPath).toBeUndefined();
+    expect(
+      parsePidfile(pidfile({ NonUtf8: { Unix: [47, 255] } }))?.socketPath,
+    ).toBeUndefined();
   });
 });
 
