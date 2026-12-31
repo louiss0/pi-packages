@@ -156,7 +156,7 @@ export function openAtuinHistoryStore(
   // no-op so the store owns the connection's lifetime.
   const verdict = verifyPinnedSchema("history", {
     all: (sql) => db.prepare(sql).all().map(shrinkSafeBigInts),
-    close: () => {},
+    close: () => undefined,
   });
 
   if (verdict.state !== "compatible") {
