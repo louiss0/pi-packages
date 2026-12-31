@@ -5,7 +5,14 @@
  * calling extension context.
  */
 
-import { closeSync, mkdirSync, openSync, renameSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  renameSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
 import { secureRandomBytes } from "../crypto/random";
@@ -15,6 +22,7 @@ import { createNodeMetaDeps } from "../state/meta";
 import type { AtuinStateSnapshot } from "../state/types";
 import type { HttpFetch } from "./http";
 import type { AtuinLoginDeps, LoginPrompts } from "./login";
+import type { AtuinLogoutDeps } from "./logout";
 
 let tempCounter = 0;
 
@@ -77,6 +85,32 @@ export function createNodeLoginDeps(input: NodeLoginDepsInput): AtuinLoginDeps {
     inspectState: input.inspectState,
     backup: createNodeBackupDeps(),
     randomBytes: secureRandomBytes,
+    ...input.overrides,
+  };
+}
+
+export interface NodeLogoutDepsInput {
+  notify: AtuinLogoutDeps["notify"];
+  inspectState: () => AtuinStateSnapshot;
+  overrides?: Partial<AtuinLogoutDeps>;
+}
+
+/** Real host dependencies for `runAtuinLogout`. */
+export function createNodeLogoutDeps(
+  input: NodeLogoutDepsInput,
+): AtuinLogoutDeps {
+  const inspectDeps = createNodeDeps();
+  const metaDeps = createNodeMetaDeps();
+  return {
+    env: process.env as Record<string, string | undefined>,
+    exists: inspectDeps.exists,
+    mkdir: metaDeps.mkdir,
+    openDatabase: metaDeps.openDatabase,
+    removeFile: (path) => {
+      unlinkSync(path);
+    },
+    notify: input.notify,
+    inspectState: input.inspectState,
     ...input.overrides,
   };
 }

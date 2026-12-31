@@ -47,7 +47,11 @@ import {
 import type { SqliteReader } from "../state/store";
 import type { AtuinStateSnapshot } from "../state/types";
 import { AtuinAccountError, accountError } from "./errors";
-import { createLegacySyncClient, type HttpFetch } from "./http";
+import {
+  createLegacySyncClient,
+  type HttpFetch,
+  type LegacySyncClient,
+} from "./http";
 import {
   checkResidualRecords,
   type ResidualRecordsResult,
@@ -514,6 +518,248 @@ export function planKeyPersist(
 }
 
 // ---------------------------------------------------------------------------
+// Shared account-target preparation (login + register)
+// ---------------------------------------------------------------------------
+
+export interface PreparedLegacyAccountTarget {
+  /** Post-config-write snapshot (re-inspected when config.toml changed). */
+  snapshot: AtuinStateSnapshot;
+  /** Effective sync address after env/config resolution. */
+  effectiveAddress: string;
+  /** Display host for `effectiveAddress`. */
+  server: string;
+  configChanged: boolean;
+}
+
+/**
+ * Shared front half of the legacy account flows: daemon guard, server
+ * selection, targeted `config.toml` update, and effective address/protocol
+ * validation. The auth-state guard stays with each caller — login refuses an
+ * existing legacy session while registration refuses any session.
+ */
+export async function prepareLegacyAccountTarget(
+  deps: AtuinLoginDeps,
+  addressArg: string | undefined,
+): Promise<PreparedLegacyAccountTarget> {
+  const { prompts } = deps;
+  let snapshot = deps.inspectState();
+
+  // -- 1. Daemon guard ----------------------------------------------------
+  const daemon = snapshot.daemon;
+  if (daemon.enabled && daemon.state !== "not-running") {
+    throw accountError(
+      "account.daemon-active",
+      daemon.state === "running"
+        ? "the Atuin daemon is enabled and appears to be running; key and session changes must go through the atuin CLI while it runs (daemon control arrives in a later release)"
+        : "the Atuin daemon is enabled but its state could not be verified; refusing to change key/session state directly",
+    );
+  }
+  if (daemon.enabled) {
+    prompts.notify(
+      "Atuin daemon is enabled but not running; it will pick up the new session on its next start",
+      "info",
+    );
+  }
+
+  // -- 2. Server selection + config ----------------------------------------
+  const target = await resolveServerTarget(deps, snapshot, addressArg);
+
+  const configFile = snapshot.paths.configFile;
+  const existingConfig = deps.readText(configFile) ?? "";
+  const editPlan = planSyncConfigUpdate(existingConfig, target.configUpdates);
+  let configChanged = false;
+  if (editPlan.changed) {
+    runBackup(deps, snapshot);
+    try {
+      deps.writeTextFile(configFile, editPlan.content);
+    } catch (error) {
+      throw accountError(
+        "account.config",
+        `could not write ${configFile}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        error,
+      );
+    }
+    configChanged = true;
+    for (const note of editPlan.notes) {
+      prompts.notify(`config.toml: ${note}`, "warning");
+    }
+    snapshot = deps.inspectState();
+  }
+
+  const effectiveAddress = normalizeSyncAddress(snapshot.config.syncAddress);
+  if (effectiveAddress === undefined) {
+    throw accountError(
+      "account.config",
+      `effective sync_address "${snapshot.config.syncAddress}" is not a valid URL`,
+    );
+  }
+  if (snapshot.config.protocol === "hub") {
+    throw accountError(
+      "account.hub-unsupported",
+      "the selected server resolves to the Hub protocol; Hub login arrives with a later ticket",
+    );
+  }
+  if (snapshot.config.protocol !== "legacy") {
+    throw accountError(
+      "account.config",
+      `effective sync protocol is "${snapshot.config.protocol}"; expected legacy`,
+    );
+  }
+  if (
+    !snapshot.config.envOverrides.includes("ATUIN_SYNC_ADDRESS") &&
+    effectiveAddress !== target.requested
+  ) {
+    prompts.notify(
+      `note: effective sync address is ${hostOf(effectiveAddress)} ` +
+        `(requested ${hostOf(target.requested)})`,
+      "info",
+    );
+  }
+
+  return {
+    snapshot,
+    effectiveAddress,
+    server: hostOf(effectiveAddress),
+    configChanged,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Shared key-verification flow (login + register)
+// ---------------------------------------------------------------------------
+
+export interface SessionKeyFlowOptions {
+  effectiveAddress: string;
+  configChanged: boolean;
+  /**
+   * Obtain a session token from the sync server — `client.login` for
+   * `/atuin:login`, `client.register` for `/atuin:register`.
+   */
+  createSession: (client: LegacySyncClient) => Promise<string>;
+}
+
+export interface SessionKeyFlowResult {
+  /** How the encryption key was obtained. */
+  key: LoginKeyKind;
+  /** `remote` = verified; `unreachable` = finalized anyway (upstream). */
+  keyVerified: "remote" | "unreachable";
+}
+
+/**
+ * Shared back half of the legacy account flows: key resolution, remote key
+ * verification with wrong-key retry, session persistence, and rollback on
+ * failure. Registration enters this exact flow after `POST /register`
+ * succeeds, per the spec's "successful registration enters the same
+ * login/key verification flow".
+ */
+export async function runSessionKeyFlow(
+  deps: AtuinLoginDeps,
+  snapshot: AtuinStateSnapshot,
+  options: SessionKeyFlowOptions,
+): Promise<SessionKeyFlowResult> {
+  const { prompts } = deps;
+
+  // -- Key resolution -------------------------------------------------------
+  const resolvedKey = await resolveLoginKey(deps, snapshot);
+
+  // Early persist-plan check: fail before any network/session work when the
+  // resolved key obviously cannot be stored safely.
+  const earlyPlan = planKeyPersist(deps, {
+    keyPath: snapshot.config.keyPath,
+    key: resolvedKey.key,
+    recordStorePath: snapshot.config.recordStorePath,
+  });
+  if (earlyPlan.action === "error") {
+    throw accountError(earlyPlan.code, earlyPlan.message);
+  }
+
+  // -- Session --------------------------------------------------------------
+  const client = createLegacySyncClient({
+    syncAddress: options.effectiveAddress,
+    fetch: deps.fetch,
+    ...(deps.networkTimeoutMs !== undefined
+      ? { timeoutMs: deps.networkTimeoutMs }
+      : {}),
+  });
+  const session = await options.createSession(client);
+
+  // -- Session save (snapshot for rollback) ----------------------------------
+  const meta = openMeta(deps, snapshot.config.metaDbPath);
+  const priorAuth = snapshotAuthState(meta);
+  let sessionSaved = false;
+  try {
+    saveSessionToken(meta, session);
+    sessionSaved = true;
+
+    // -- Remote key verification + persist ----------------------------------
+    let verdict = await verifyKeyAgainstRemote(
+      client,
+      session,
+      resolvedKey.key,
+    );
+
+    let finalKey = resolvedKey.key;
+    let finalKind = resolvedKey.kind;
+
+    if (verdict === "wrong-key") {
+      if (resolvedKey.scripted) {
+        // Upstream KeyRetry::Never: scripted keys get no retry prompt.
+        throw accountError(
+          "account.wrong-key",
+          "ATUIN_ENCRYPTION_KEY does not match the server's data; session rolled back",
+        );
+      }
+      const retried = await retryWrongKey(deps, client, session);
+      if (retried === undefined) {
+        throw accountError(
+          "account.wrong-key",
+          "the encryption key did not match the server's data and no valid replacement was provided; session rolled back",
+        );
+      }
+      // Keep the retried candidate even when its re-verify is unreachable:
+      // it is the user's latest explicit key, while `resolvedKey` was already
+      // proven wrong by the first verdict.
+      finalKey = retried.key;
+      finalKind = retried.kind;
+      verdict = retried.verified;
+    } else if (verdict === "unreachable") {
+      prompts.notify(
+        "could not verify the encryption key against the server (network problem); " +
+          "login saved anyway — sync may fail until connectivity returns",
+        "warning",
+      );
+    }
+
+    await persistKey(deps, snapshot, finalKey);
+
+    return {
+      key: finalKind,
+      keyVerified: verdict === "unreachable" ? "unreachable" : "remote",
+    };
+  } catch (error) {
+    if (sessionSaved) {
+      try {
+        restoreAuthState(meta, priorAuth);
+      } catch (rollbackError) {
+        prompts.notify(
+          `could not fully roll back session state in meta.db: ${
+            rollbackError instanceof Error
+              ? rollbackError.message
+              : String(rollbackError)
+          }`,
+          "warning",
+        );
+      }
+    }
+    throw error;
+  } finally {
+    meta.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Orchestrator
 // ---------------------------------------------------------------------------
 
@@ -646,81 +892,8 @@ export async function runLegacyLogin(
   options: LegacyLoginOptions = {},
 ): Promise<LegacyLoginResult> {
   const { prompts } = deps;
-  let snapshot = deps.inspectState();
-
-  // -- 1. Daemon guard ----------------------------------------------------
-  const daemon = snapshot.daemon;
-  if (daemon.enabled && daemon.state !== "not-running") {
-    throw accountError(
-      "account.daemon-active",
-      daemon.state === "running"
-        ? "the Atuin daemon is enabled and appears to be running; key and session changes must go through the atuin CLI while it runs (daemon control arrives in a later release)"
-        : "the Atuin daemon is enabled but its state could not be verified; refusing to change key/session state directly",
-    );
-  }
-  if (daemon.enabled) {
-    prompts.notify(
-      "Atuin daemon is enabled but not running; it will pick up the new session on its next start",
-      "info",
-    );
-  }
-
-  // -- 2. Server selection + config ----------------------------------------
-  const target = await resolveServerTarget(deps, snapshot, options.addressArg);
-
-  const configFile = snapshot.paths.configFile;
-  const existingConfig = deps.readText(configFile) ?? "";
-  const editPlan = planSyncConfigUpdate(existingConfig, target.configUpdates);
-  let configChanged = false;
-  if (editPlan.changed) {
-    runBackup(deps, snapshot);
-    try {
-      deps.writeTextFile(configFile, editPlan.content);
-    } catch (error) {
-      throw accountError(
-        "account.config",
-        `could not write ${configFile}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-        error,
-      );
-    }
-    configChanged = true;
-    for (const note of editPlan.notes) {
-      prompts.notify(`config.toml: ${note}`, "warning");
-    }
-    snapshot = deps.inspectState();
-  }
-
-  const effectiveAddress = normalizeSyncAddress(snapshot.config.syncAddress);
-  if (effectiveAddress === undefined) {
-    throw accountError(
-      "account.config",
-      `effective sync_address "${snapshot.config.syncAddress}" is not a valid URL`,
-    );
-  }
-  if (snapshot.config.protocol === "hub") {
-    throw accountError(
-      "account.hub-unsupported",
-      "the selected server resolves to the Hub protocol; Hub login arrives with a later ticket",
-    );
-  }
-  if (snapshot.config.protocol !== "legacy") {
-    throw accountError(
-      "account.config",
-      `effective sync protocol is "${snapshot.config.protocol}"; expected legacy`,
-    );
-  }
-  if (
-    !snapshot.config.envOverrides.includes("ATUIN_SYNC_ADDRESS") &&
-    effectiveAddress !== target.requested
-  ) {
-    prompts.notify(
-      `note: effective sync address is ${hostOf(effectiveAddress)} ` +
-        `(requested ${hostOf(target.requested)})`,
-      "info",
-    );
-  }
+  const target = await prepareLegacyAccountTarget(deps, options.addressArg);
+  const { snapshot, effectiveAddress, configChanged } = target;
 
   // -- 3. Auth guard --------------------------------------------------------
   if (snapshot.auth.state === "legacy") {
@@ -743,104 +916,20 @@ export async function runLegacyLogin(
   });
   if (password === undefined) throw cancelled();
 
-  // -- 5. Key resolution ----------------------------------------------------
-  const resolvedKey = await resolveLoginKey(deps, snapshot);
-
-  // Early persist-plan check: fail before any network/session work when the
-  // resolved key obviously cannot be stored safely.
-  const earlyPlan = planKeyPersist(deps, {
-    keyPath: snapshot.config.keyPath,
-    key: resolvedKey.key,
-    recordStorePath: snapshot.config.recordStorePath,
+  // -- 5–8. Shared key-verification flow ------------------------------------
+  const flow = await runSessionKeyFlow(deps, snapshot, {
+    effectiveAddress,
+    configChanged,
+    createSession: async (client) =>
+      (await client.login(username, password)).session,
   });
-  if (earlyPlan.action === "error") {
-    throw accountError(earlyPlan.code, earlyPlan.message);
-  }
 
-  // -- 6. Login --------------------------------------------------------------
-  const client = createLegacySyncClient({
-    syncAddress: effectiveAddress,
-    fetch: deps.fetch,
-    ...(deps.networkTimeoutMs !== undefined
-      ? { timeoutMs: deps.networkTimeoutMs }
-      : {}),
-  });
-  const { session } = await client.login(username, password);
-
-  // -- 7. Session save (snapshot for rollback) --------------------------------
-  const meta = openMeta(deps, snapshot.config.metaDbPath);
-  const priorAuth = snapshotAuthState(meta);
-  let sessionSaved = false;
-  try {
-    saveSessionToken(meta, session);
-    sessionSaved = true;
-
-    // -- 8. Remote key verification + persist ----------------------------------
-    let verdict = await verifyKeyAgainstRemote(
-      client,
-      session,
-      resolvedKey.key,
-    );
-
-    let finalKey = resolvedKey.key;
-    let finalKind = resolvedKey.kind;
-
-    if (verdict === "wrong-key") {
-      if (resolvedKey.scripted) {
-        // Upstream KeyRetry::Never: scripted keys get no retry prompt.
-        throw accountError(
-          "account.wrong-key",
-          "ATUIN_ENCRYPTION_KEY does not match the server's data; session rolled back",
-        );
-      }
-      const retried = await retryWrongKey(deps, client, session);
-      if (retried === undefined) {
-        throw accountError(
-          "account.wrong-key",
-          "the encryption key did not match the server's data and no valid replacement was provided; session rolled back",
-        );
-      }
-      // Keep the retried candidate even when its re-verify is unreachable:
-      // it is the user's latest explicit key, while `resolvedKey` was already
-      // proven wrong by the first verdict.
-      finalKey = retried.key;
-      finalKind = retried.kind;
-      verdict = retried.verified;
-    } else if (verdict === "unreachable") {
-      prompts.notify(
-        "could not verify the encryption key against the server (network problem); " +
-          "login saved anyway — sync may fail until connectivity returns",
-        "warning",
-      );
-    }
-
-    await persistKey(deps, snapshot, finalKey);
-
-    return {
-      address: effectiveAddress,
-      server: hostOf(effectiveAddress),
-      protocol: "legacy",
-      key: finalKind,
-      keyVerified: verdict === "unreachable" ? "unreachable" : "remote",
-      configChanged,
-    };
-  } catch (error) {
-    if (sessionSaved) {
-      try {
-        restoreAuthState(meta, priorAuth);
-      } catch (rollbackError) {
-        prompts.notify(
-          `could not fully roll back session state in meta.db: ${
-            rollbackError instanceof Error
-              ? rollbackError.message
-              : String(rollbackError)
-          }`,
-          "warning",
-        );
-      }
-    }
-    throw error;
-  } finally {
-    meta.close();
-  }
+  return {
+    address: effectiveAddress,
+    server: hostOf(effectiveAddress),
+    protocol: "legacy",
+    key: flow.key,
+    keyVerified: flow.keyVerified,
+    configChanged,
+  };
 }
