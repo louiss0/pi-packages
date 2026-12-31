@@ -43,11 +43,7 @@ import type { RecordsStore } from "../records/store";
 import { inspectConfig } from "../state/config";
 import { resolveAtuinConfigLocation } from "../state/inspect";
 import { openNodeSqliteDatabase } from "../node-sqlite";
-import {
-  probeHostname,
-  probeUsername,
-  readTextFile,
-} from "../node-host";
+import { probeHostname, probeUsername, readTextFile } from "../node-host";
 import type { SqliteDatabase } from "../state/meta";
 import {
   lastSyncTimeMs,

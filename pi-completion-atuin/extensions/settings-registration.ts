@@ -8,9 +8,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { SettingDefinition } from "@juanibiapina/pi-extension-settings";
 
-import {
-  ATUIN_EXTENSION_SETTING_DEFINITIONS,
-} from "../shared/settings";
+import { ATUIN_EXTENSION_SETTING_DEFINITIONS } from "../shared/settings";
 import { EXTENSION_NAME } from "../shared/state/types";
 
 /** Emit the full Atuin extension settings list for this entrypoint. */

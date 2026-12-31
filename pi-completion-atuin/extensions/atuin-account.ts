@@ -50,10 +50,7 @@ import {
   type NodeLoginDepsInput,
   type NodeLogoutDepsInput,
 } from "../shared/account/node-deps";
-import {
-  resolveAtuinBackend,
-  type AtuinBackend,
-} from "../shared/settings";
+import { resolveAtuinBackend, type AtuinBackend } from "../shared/settings";
 import {
   createNodeDeps,
   inspectAtuinState,
@@ -570,9 +567,11 @@ async function runAtuinStatus(
           });
 
     const text = renderAtuinStatusText(snapshot);
-    const chosen = await (
-      dependencies.presentStatus ?? presentAtuinStatus
-    )(ctx, text, statusActions(snapshot));
+    const chosen = await (dependencies.presentStatus ?? presentAtuinStatus)(
+      ctx,
+      text,
+      statusActions(snapshot),
+    );
     if (typeof chosen === "string") {
       await runStatusAction(chosen, ctx, dependencies);
     }

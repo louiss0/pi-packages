@@ -46,11 +46,7 @@ import {
 import { EXTENSION_NAME } from "../state/types";
 import { nowNs as wallClockNowNs } from "../time";
 import { openNodeSqliteDatabase } from "../node-sqlite";
-import {
-  probeHostname,
-  probeUsername,
-  readTextFile,
-} from "../node-host";
+import { probeHostname, probeUsername, readTextFile } from "../node-host";
 import { openRecordsStore, type RecordsStore } from "../records/store";
 import {
   createPendingTrackingStore,
