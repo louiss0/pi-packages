@@ -172,6 +172,17 @@ function asInt(value: unknown): number | undefined {
   return undefined;
 }
 
+function asFloat(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
 function asStringList(value: unknown): string[] | undefined {
   if (typeof value === "string") {
     return [value];
@@ -394,6 +405,19 @@ export function inspectConfig(
     return list.length;
   };
 
+  const readFloat = (key: string, fallback: number): number => {
+    const raw = getSetting(merged, key);
+    if (raw === undefined) {
+      return fallback;
+    }
+    const value = asFloat(raw);
+    if (value === undefined) {
+      warnings.push(`${key} has an unexpected type; using the default`);
+      return fallback;
+    }
+    return value;
+  };
+
   const syncAddress = readString("sync_address", DEFAULT_SYNC_ADDRESS);
   let syncAddressValid = true;
   let officialServer = false;
@@ -430,6 +454,53 @@ export function inspectConfig(
   if (!SYNC_MODES.has(rawSyncMode)) {
     warnings.push(`sync.mode "${rawSyncMode}" is not full|upload|download|off`);
   }
+
+  // -- search / filter settings -------------------------------------------
+  // Raw values only: `filter_mode` and `search.filters` entries are validated
+  // against the pinned FilterMode set by the history layer
+  // (`shared/history/filter-mode.ts`), keeping `state/` free of history types.
+  const rawFilterMode = getSetting(merged, "filter_mode");
+  let filterMode: string | undefined;
+  if (rawFilterMode !== undefined) {
+    const value = asString(rawFilterMode);
+    if (value === undefined) {
+      warnings.push("filter_mode has an unexpected type; ignored");
+    } else {
+      filterMode = value;
+    }
+  }
+
+  const rawSearchFilters = getSetting(merged, "search.filters");
+  // `Search::default().filters` upstream, in declaration order.
+  const DEFAULT_SEARCH_FILTERS = [
+    "global",
+    "host",
+    "session",
+    "session-preload",
+    "workspace",
+    "directory",
+  ];
+  let searchFilters = DEFAULT_SEARCH_FILTERS;
+  if (rawSearchFilters !== undefined) {
+    const list = asStringList(rawSearchFilters);
+    if (list === undefined) {
+      warnings.push("search.filters has an unexpected type; using defaults");
+    } else {
+      searchFilters = list;
+    }
+  }
+
+  const search = {
+    ...(filterMode !== undefined ? { filterMode } : {}),
+    filters: searchFilters,
+    workspaces: readBool("workspaces", true),
+    recencyScoreMultiplier: readFloat("search.recency_score_multiplier", 1.0),
+    frequencyScoreMultiplier: readFloat(
+      "search.frequency_score_multiplier",
+      1.0,
+    ),
+    frecencyScoreMultiplier: readFloat("search.frecency_score_multiplier", 1.0),
+  };
 
   const daemonSyncFrequencyRaw = getSetting(merged, "daemon.sync_frequency");
   let daemonSyncFrequency: string | undefined;
@@ -483,6 +554,7 @@ export function inspectConfig(
     daemonTcpPort: readInt("daemon.tcp_port", 8889),
     ...(daemonSyncFrequency !== undefined ? { daemonSyncFrequency } : {}),
     extraHeaderCount,
+    search,
     envOverrides,
     warnings,
   };

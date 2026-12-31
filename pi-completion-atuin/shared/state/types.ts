@@ -162,6 +162,35 @@ export interface AtuinPathInspection {
   shadowedLegacyDataDir?: string;
 }
 
+/**
+ * Effective `[search]` and filter settings, kept as raw config values.
+ * Enum validation (`filter_mode`, `search.filters` entries) happens in the
+ * history layer (`shared/history/filter-mode.ts`) so `state/` stays free of
+ * history-domain types.
+ */
+export interface AtuinSearchInspection {
+  /**
+   * Raw `filter_mode` string when configured as a string. Unrecognized
+   * values are reported by consumers, not here — upstream would fail the
+   * whole config parse, while this inspector degrades tolerantly.
+   */
+  filterMode?: string;
+  /**
+   * Raw `search.filters` entries. When the key is unset the upstream
+   * `Search::default()` list is reported: `global`, `host`, `session`,
+   * `session-preload`, `workspace`, `directory` — in that order.
+   */
+  filters: string[];
+  /** `workspaces` toggle (upstream default true). */
+  workspaces: boolean;
+  /** `search.recency_score_multiplier` (upstream default 1.0). */
+  recencyScoreMultiplier: number;
+  /** `search.frequency_score_multiplier` (upstream default 1.0). */
+  frequencyScoreMultiplier: number;
+  /** `search.frecency_score_multiplier` (upstream default 1.0). */
+  frecencyScoreMultiplier: number;
+}
+
 /** Effective (defaults + config file + `ATUIN_*` env) settings for status. */
 export interface AtuinConfigInspection {
   configFileExists: boolean;
@@ -210,6 +239,8 @@ export interface AtuinConfigInspection {
   daemonSyncFrequency?: string;
   /** Number of `extra_headers` entries (values are secrets — never shown). */
   extraHeaderCount: number;
+  /** Effective search/filter settings for completion and picker ranking. */
+  search: AtuinSearchInspection;
   /** `ATUIN_*` env override names that were applied, for transparency. */
   envOverrides: string[];
   /** Non-fatal config observations (invalid values, ignored env vars, …). */

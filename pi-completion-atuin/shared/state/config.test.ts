@@ -230,6 +230,106 @@ describe("inspectConfig file parsing", () => {
   });
 });
 
+describe("inspectConfig search settings", () => {
+  it("reports upstream Search defaults when unset", () => {
+    const result = inspect();
+    expect(result.search).toEqual({
+      filters: [
+        "global",
+        "host",
+        "session",
+        "session-preload",
+        "workspace",
+        "directory",
+      ],
+      workspaces: true,
+      recencyScoreMultiplier: 1,
+      frequencyScoreMultiplier: 1,
+      frecencyScoreMultiplier: 1,
+    });
+    expect(result.search.filterMode).toBeUndefined();
+  });
+
+  it("reads filter_mode, search.filters, workspaces, and score multipliers", () => {
+    const result = inspect({
+      texts: {
+        [CONFIG_FILE]: [
+          'filter_mode = "directory"',
+          "workspaces = false",
+          "",
+          "[search]",
+          'filters = ["workspace", "directory"]',
+          "recency_score_multiplier = 0.5",
+          "frequency_score_multiplier = 2",
+          "frecency_score_multiplier = 1.5",
+        ].join("\n"),
+      },
+      files: [CONFIG_FILE],
+    });
+    expect(result.search.filterMode).toBe("directory");
+    expect(result.search.filters).toEqual(["workspace", "directory"]);
+    expect(result.search.workspaces).toBe(false);
+    expect(result.search.recencyScoreMultiplier).toBe(0.5);
+    expect(result.search.frequencyScoreMultiplier).toBe(2);
+    expect(result.search.frecencyScoreMultiplier).toBe(1.5);
+  });
+
+  it("accepts a bare string for search.filters", () => {
+    const result = inspect({
+      texts: { [CONFIG_FILE]: '[search]\nfilters = "global"' },
+      files: [CONFIG_FILE],
+    });
+    expect(result.search.filters).toEqual(["global"]);
+  });
+
+  it("layers ATUIN_* search overrides like other settings", () => {
+    const result = inspect({
+      env: {
+        ATUIN_FILTER_MODE: "host",
+        ATUIN_SEARCH__FILTERS: "session",
+        ATUIN_SEARCH__RECENCY_SCORE_MULTIPLIER: "0.25",
+      },
+    });
+    expect(result.search.filterMode).toBe("host");
+    expect(result.search.filters).toEqual(["session"]);
+    expect(result.search.recencyScoreMultiplier).toBe(0.25);
+  });
+
+  it("warns and falls back on mistyped search values", () => {
+    const result = inspect({
+      texts: {
+        [CONFIG_FILE]: [
+          "filter_mode = 3",
+          "",
+          "[search]",
+          "filters = 42",
+          'recency_score_multiplier = "high"',
+        ].join("\n"),
+      },
+      files: [CONFIG_FILE],
+    });
+    expect(result.search.filterMode).toBeUndefined();
+    expect(result.search.filters).toEqual([
+      "global",
+      "host",
+      "session",
+      "session-preload",
+      "workspace",
+      "directory",
+    ]);
+    expect(result.search.recencyScoreMultiplier).toBe(1);
+    expect(result.warnings.some((w) => w.includes("filter_mode"))).toBe(true);
+    expect(result.warnings.some((w) => w.includes("search.filters"))).toBe(
+      true,
+    );
+    expect(
+      result.warnings.some((w) =>
+        w.includes("search.recency_score_multiplier"),
+      ),
+    ).toBe(true);
+  });
+});
+
 describe("inspectConfig env overrides", () => {
   it("layers ATUIN_* vars like upstream's Environment source", () => {
     const result = inspect({

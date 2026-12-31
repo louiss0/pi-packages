@@ -229,14 +229,23 @@ class AtuinHistoryStoreImpl implements AtuinHistoryStore {
     })();
   }
 
-  queryCommandStats(query: HistoryQuery): CommandRunStats[] {
+  queryCommandStats(
+    query: HistoryQuery,
+    options?: { excludeAllFailed?: boolean },
+  ): CommandRunStats[] {
     const compiled = compileHistoryQuery(query);
     // `cwd = ?` binds first (SELECT precedes WHERE textually). `SUM` over the
     // 0/1 comparison counts runs in the current directory for the boost.
+    // `excludeAllFailed` keeps only commands with at least one run that did
+    // not definitively fail (`exit = 0` or the `-1` unknown sentinel).
+    const having =
+      options?.excludeAllFailed === true
+        ? " HAVING SUM(exit = 0 OR exit = -1) > 0"
+        : "";
     const rows = this.all(
       `SELECT command, COUNT(*) AS runs, MAX(timestamp) AS last_ts, ` +
         `COALESCE(SUM(cwd = ?), 0) AS cwd_runs ` +
-        `FROM history ${compiled.whereSql} GROUP BY command`,
+        `FROM history ${compiled.whereSql} GROUP BY command${having}`,
       [query.context.cwd, ...compiled.params],
     );
     return rows.map((row) => ({
@@ -248,7 +257,9 @@ class AtuinHistoryStoreImpl implements AtuinHistoryStore {
   }
 
   rankCommands(query: RankCommandsQuery): RankedCommand[] {
-    const stats = this.queryCommandStats(query);
+    const stats = this.queryCommandStats(query, {
+      excludeAllFailed: query.excludeAllFailed === true,
+    });
     const nowNs = query.nowNs ?? BigInt(Date.now()) * 1_000_000n;
     const scored = stats.map((stat) => ({
       ...stat,

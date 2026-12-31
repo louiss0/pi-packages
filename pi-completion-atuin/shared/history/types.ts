@@ -166,6 +166,13 @@ export interface RankCommandsQuery extends HistoryQuery {
   cwdBoost?: number;
   /** Upstream `search.*_score_multiplier` settings; default all 1.0. */
   frecencyMultipliers?: FrecencyMultipliers;
+  /**
+   * Drop commands whose every recorded run exited non-zero — a run counts
+   * as failed only with a definitive exit code (`exit != 0 AND exit != -1`,
+   * the unknown/running sentinel is not a failure). Aggregate-level
+   * (`GROUP BY`/`HAVING`), applied before scoring and `limit`.
+   */
+  excludeAllFailed?: boolean;
 }
 
 /** Why `history.db` could not be opened for queries. */
@@ -204,8 +211,13 @@ export interface AtuinHistoryStore {
   /**
    * Per-command aggregates (`runs`, `lastTimestampNs`, `cwdRuns`) over the
    * entire filtered corpus — never capped, never silently truncated.
+   * `options.excludeAllFailed` drops commands whose every run exited
+   * non-zero (aggregate-level, like `RankCommandsQuery.excludeAllFailed`).
    */
-  queryCommandStats(query: HistoryQuery): CommandRunStats[];
+  queryCommandStats(
+    query: HistoryQuery,
+    options?: { excludeAllFailed?: boolean },
+  ): CommandRunStats[];
   /**
    * Inline-ranking query: deduplicates exact command text keeping the newest
    * representative, scores each command with cwd-boosted frecency, and

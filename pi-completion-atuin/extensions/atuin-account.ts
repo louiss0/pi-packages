@@ -28,7 +28,10 @@ import {
   createNodeLoginDeps,
   type NodeLoginDepsInput,
 } from "../shared/account/node-deps";
-import type { AtuinBackend } from "../shared/settings";
+import {
+  ATUIN_EXTENSION_SETTING_DEFINITIONS,
+  type AtuinBackend,
+} from "../shared/settings";
 import {
   createNodeDeps,
   inspectAtuinState,
@@ -40,17 +43,6 @@ import { EXTENSION_NAME, type AtuinStateSnapshot } from "../shared/state/types";
 const COMMAND_NAME = "atuin";
 const LOGIN_COMMAND_NAME = "atuin:login";
 const STATUS_SUBCOMMAND = "status";
-
-const extensionSettings = [
-  {
-    id: "backend",
-    label: "Backend",
-    description:
-      "Atuin backend: auto prefers the pinned direct backend; cli shells out to the atuin CLI",
-    defaultValue: "auto",
-    values: ["auto", "direct", "cli"],
-  },
-] satisfies SettingDefinition[];
 
 /**
  * Read-only status view shown by `/atuin`. Renders the pre-wrapped status
@@ -350,9 +342,12 @@ export default function piAtuinAccount(
   pi: ExtensionAPI,
   dependencies: AtuinAccountExtensionDependencies = {},
 ): void {
+  // The settings registry overwrites per extension name, so every
+  // entrypoint emits the complete shared list — a partial list would drop
+  // the completion settings from the settings UI.
   pi.events.emit("pi-extension-settings:register", {
     name: EXTENSION_NAME,
-    settings: [...extensionSettings],
+    settings: [...ATUIN_EXTENSION_SETTING_DEFINITIONS] as SettingDefinition[],
   });
 
   pi.registerCommand(COMMAND_NAME, {
