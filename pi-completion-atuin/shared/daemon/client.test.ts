@@ -73,7 +73,9 @@ function fakeCallObject(): {
       listeners.set(event, list);
       return call;
     },
-    cancel() {},
+    cancel() {
+      /* intentionally empty */
+    },
   };
   return {
     call: call as unknown as ClientUnaryCall,
@@ -144,7 +146,9 @@ function fakeDeleteHistory(
       on() {
         return stream;
       },
-      cancel() {},
+      cancel() {
+        /* intentionally empty */
+      },
     };
     return stream as unknown as ClientWritableStream<unknown>;
   };
@@ -723,7 +727,9 @@ describe("createDaemonSession", () => {
         on() {
           return stream;
         },
-        cancel() {},
+        cancel() {
+          /* intentionally empty */
+        },
       };
       return stream as unknown as ClientWritableStream<unknown>;
     };
@@ -908,7 +914,9 @@ describe("grpc-js integration against a mock daemon", () => {
     const listener = createServer((socket) => {
       sockets.add(socket);
       socket.once("close", () => sockets.delete(socket));
-      socket.on("data", () => {});
+      socket.on("data", () => {
+        /* intentionally empty */
+      });
     });
     await new Promise<void>((resolve) =>
       listener.listen(0, "127.0.0.1", resolve),
