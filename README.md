@@ -10,6 +10,21 @@ Nx workspace for Pi packages published under `@code-fixer-23`.
 - `internal/*` — private workspace-only packages
 - `tools/pi-generators` — local Nx generators for new packages
 
+## Project Pi settings
+
+`.pi/settings.json` is committed intentionally. It declares
+`../pi-completion-atuin` as a project-scoped Pi package, so running Pi from
+the repository root loads the local Atuin package directly from this checkout.
+That dogfoods the package while it is developed in this workspace and keeps
+the same project package declaration available to every clone.
+
+Project settings paths resolve from the `.pi` directory, so
+`../pi-completion-atuin` points at the workspace's `pi-completion-atuin`
+folder. Pi reads project package declarations only after project trust is
+granted because packages can execute extension code. Do not use this file for
+personal machine-specific settings; user-level configuration belongs in
+`~/.pi/agent/settings.json`.
+
 ## Package policy
 
 Public packages use two architectural tags:
