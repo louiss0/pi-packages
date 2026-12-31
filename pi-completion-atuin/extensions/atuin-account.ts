@@ -72,22 +72,55 @@ const PASSWORD_COMMAND_NAME = "atuin:password";
 const STATUS_SUBCOMMAND = "status";
 
 /**
- * Read-only status view shown by `/atuin`. Renders the pre-wrapped status
- * text and closes on Escape, Enter, Space, or `q`.
+ * One context-sensitive action row in the `/atuin` view. Actions mirror the
+ * slash commands this entrypoint owns; sync and history stay on their own
+ * command/shortcut surfaces.
+ */
+export interface AtuinStatusAction {
+  /** Single-key shortcut handled by the view. */
+  key: string;
+  /** Menu label shown to the user. */
+  label: string;
+  /** Slash command this action mirrors. */
+  command: string;
+}
+
+/**
+ * Read-only status view shown by `/atuin`: concise status text on top and
+ * the context-sensitive action list below. Escape, Enter, Space, or `q`
+ * closes; an action key resolves the view with that key.
  */
 class AtuinStatusView implements Component {
   constructor(
     private readonly text: string,
-    private readonly onClose: () => void,
+    private readonly actions: readonly AtuinStatusAction[],
+    private readonly done: (result: string | null) => void,
   ) {}
 
   render(width: number): readonly string[] {
-    return wrapTextWithAnsi(this.text, Math.max(20, width));
+    const inner = Math.max(20, width);
+    const lines: string[] = [...wrapTextWithAnsi(this.text, inner)];
+    lines.push("");
+    lines.push("Actions:");
+    for (const action of this.actions) {
+      lines.push(`  ${action.key}  ${action.label} — ${action.command}`);
+    }
+    lines.push("");
+    lines.push(
+      "  also: /atuin:sync · /atuin:history · alt+h — slash commands stay the direct interface",
+    );
+    lines.push("  Esc/q close");
+    return lines;
   }
 
   handleInput(data: string): void {
+    const action = this.actions.find((candidate) => candidate.key === data);
+    if (action !== undefined) {
+      this.done(action.key);
+      return;
+    }
     if (data === "\x1b" || data === "\r" || data === " " || data === "q") {
-      this.onClose();
+      this.done(null);
     }
   }
 
@@ -99,10 +132,11 @@ class AtuinStatusView implements Component {
 function presentAtuinStatus(
   ctx: Pick<ExtensionCommandContext, "ui">,
   text: string,
-): Promise<unknown> {
-  return ctx.ui.custom<null>(
+  actions: readonly AtuinStatusAction[],
+): Promise<string | null> {
+  return ctx.ui.custom<string | null>(
     (_tui, _theme, _keybindings, done) =>
-      new AtuinStatusView(text, () => done(null)),
+      new AtuinStatusView(text, actions, done),
     {
       overlay: true,
       overlayOptions: {
@@ -408,7 +442,8 @@ export interface AtuinAccountExtensionDependencies {
   presentStatus?: (
     ctx: Pick<ExtensionCommandContext, "ui">,
     text: string,
-  ) => Promise<unknown>;
+    actions: readonly AtuinStatusAction[],
+  ) => Promise<string | null>;
   createDeps?: () => AtuinInspectDeps;
   /** Login orchestrator; defaults to the protocol-dispatching `runLogin`. */
   runLogin?: (
@@ -469,6 +504,60 @@ function readConfiguredBackend(
   );
 }
 
+/**
+ * Context-sensitive `/atuin` actions: logged-out users get the entry
+ * points (login/register); logged-in users get account management
+ * (key/password/logout — the "menu action" for password change). Sync and
+ * history stay on their own entrypoint's command/shortcut surfaces.
+ */
+function statusActions(snapshot: AtuinStateSnapshot): AtuinStatusAction[] {
+  if (!snapshot.auth.loggedIn) {
+    return [
+      { key: "l", label: "Log in to a sync server", command: "/atuin:login" },
+      {
+        key: "r",
+        label: "Register a new account",
+        command: "/atuin:register",
+      },
+    ];
+  }
+  return [
+    {
+      key: "k",
+      label: "Show encryption key (masked)",
+      command: "/atuin:key",
+    },
+    {
+      key: "p",
+      label: "Change account password",
+      command: "/atuin:password",
+    },
+    { key: "o", label: "Log out (destructive)", command: "/atuin:logout" },
+  ];
+}
+
+/** Dispatch a `/atuin` view action to the same runner its command uses. */
+async function runStatusAction(
+  key: string,
+  ctx: ExtensionCommandContext,
+  dependencies: AtuinAccountExtensionDependencies,
+): Promise<void> {
+  switch (key) {
+    case "l":
+      return runAtuinLogin("", ctx, dependencies);
+    case "r":
+      return runAtuinRegister("", ctx, dependencies);
+    case "k":
+      return runAtuinKey(ctx, dependencies);
+    case "p":
+      return runAtuinPassword(ctx, dependencies);
+    case "o":
+      return runAtuinLogoutCommand(ctx, dependencies);
+    default:
+      return;
+  }
+}
+
 async function runAtuinStatus(
   ctx: ExtensionCommandContext,
   dependencies: AtuinAccountExtensionDependencies,
@@ -485,7 +574,12 @@ async function runAtuinStatus(
           });
 
     const text = renderAtuinStatusText(snapshot);
-    await (dependencies.presentStatus ?? presentAtuinStatus)(ctx, text);
+    const chosen = await (
+      dependencies.presentStatus ?? presentAtuinStatus
+    )(ctx, text, statusActions(snapshot));
+    if (typeof chosen === "string") {
+      await runStatusAction(chosen, ctx, dependencies);
+    }
   } catch (error) {
     const message =
       error instanceof Error && error.message.length > 0

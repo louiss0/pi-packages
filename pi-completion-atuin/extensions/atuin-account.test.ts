@@ -126,6 +126,91 @@ describe("piAtuinAccount", () => {
     await command.handler("", ctx);
     expect(ctx.ui.notify).toHaveBeenCalledWith("boom", "error");
   });
+
+  it("offers account-management actions when logged in", async () => {
+    const presentStatus = vi.fn().mockResolvedValue(null);
+    const command = registerAndGetHandler({
+      readSetting: () => "auto",
+      inspectState: () => baseSnapshot(),
+      presentStatus,
+    });
+    await command.handler("", makeCommandContext());
+    const actions = presentStatus.mock.calls[0]![2] as {
+      key: string;
+      command: string;
+    }[];
+    expect(actions.map((a) => a.key)).toEqual(["k", "p", "o"]);
+    expect(actions.map((a) => a.command)).toEqual([
+      "/atuin:key",
+      "/atuin:password",
+      "/atuin:logout",
+    ]);
+  });
+
+  it("offers login/register actions when logged out", async () => {
+    const loggedOut = baseSnapshot();
+    loggedOut.auth = { ...loggedOut.auth, state: "none", loggedIn: false };
+    const presentStatus = vi.fn().mockResolvedValue(null);
+    const command = registerAndGetHandler({
+      readSetting: () => "auto",
+      inspectState: () => loggedOut,
+      presentStatus,
+    });
+    await command.handler("", makeCommandContext());
+    const actions = presentStatus.mock.calls[0]![2] as {
+      key: string;
+      command: string;
+    }[];
+    expect(actions.map((a) => a.key)).toEqual(["l", "r"]);
+    expect(actions.map((a) => a.command)).toEqual([
+      "/atuin:login",
+      "/atuin:register",
+    ]);
+  });
+
+  it("dispatches a chosen action to its command runner", async () => {
+    const loggedOut = baseSnapshot();
+    loggedOut.auth = { ...loggedOut.auth, state: "none", loggedIn: false };
+    const loginResult: LoginResult = {
+      address: "https://sync.example.com/",
+      server: "sync.example.com",
+      protocol: "legacy",
+      key: "generated",
+      keyVerified: "remote",
+      configChanged: false,
+    };
+    const runLogin = vi.fn(async () => loginResult);
+    const command = registerAndGetHandler({
+      readSetting: () => "auto",
+      inspectState: () => loggedOut,
+      presentStatus: vi.fn().mockResolvedValue("l"),
+      runLogin,
+      createLoginDeps: () => ({}) as never,
+      inspectLoginState: () => loggedOut,
+    });
+    const ctx = makeCommandContext();
+    await command.handler("", ctx);
+    expect(runLogin).toHaveBeenCalledOnce();
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("Logged in to sync.example.com"),
+      "info",
+    );
+  });
+
+  it("runs no action when the view is dismissed", async () => {
+    const runLogin = vi.fn();
+    const runLogout = vi.fn();
+    const command = registerAndGetHandler({
+      readSetting: () => "auto",
+      inspectState: () => baseSnapshot(),
+      presentStatus: vi.fn().mockResolvedValue(null),
+      runLogin,
+      runLogout,
+    });
+    await command.handler("", makeCommandContext());
+    expect(runLogin).not.toHaveBeenCalled();
+    expect(runLogout).not.toHaveBeenCalled();
+  });
 });
 
 describe("/atuin:login", () => {

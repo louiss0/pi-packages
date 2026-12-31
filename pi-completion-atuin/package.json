@@ -28,8 +28,7 @@
     "extensions": [
       "extensions/atuin-completion.ts",
       "extensions/atuin-history.ts",
-      "extensions/atuin-account.ts",
-      "extensions/atuin-sync.ts"
+      "extensions/atuin-account.ts"
     ],
     "image": ""
   },

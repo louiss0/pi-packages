@@ -14,7 +14,15 @@ import type {
   HistoryRecordNotice,
   ShellExecOperations,
 } from "../shared/history/recorder";
-import piAtuinHistory from "./atuin-history";
+import type {
+  SyncRunResult,
+  SyncService,
+  SyncServiceDeps,
+} from "../shared/sync/service";
+import type { PickerService } from "../shared/picker/service";
+import piAtuinHistory, {
+  type AtuinHistoryExtensionDependencies,
+} from "./atuin-history";
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
@@ -95,6 +103,30 @@ function makeAgentRecorder(): { agent: AgentExecutionRecorder } {
   return { agent };
 }
 
+function fakeSyncService(result: SyncRunResult = { status: "skipped" }): {
+  service: SyncService;
+  manualSync: ReturnType<typeof vi.fn>;
+} {
+  const manualSync = vi.fn(async () => result);
+  const service: SyncService = {
+    autoSyncTick: vi.fn(async () => ({ status: "skipped" }) as SyncRunResult),
+    manualSync,
+    reconcile: vi.fn(async () => ({ applied: 0, skipped: 0 })),
+    close: vi.fn(),
+  };
+  return { service, manualSync };
+}
+
+/** Sync seams that keep session_start off the real filesystem/network. */
+function syncDeps(service?: SyncService) {
+  const fake = service ?? fakeSyncService().service;
+  return {
+    createDeps: () => ({}) as SyncServiceDeps,
+    createService: () => fake,
+    service: fake,
+  };
+}
+
 function setup(status: "ready" | "disabled", ctx: unknown = CTX) {
   const pi = makeExtensionApi();
   const { recorder, wrapExec, recordAgentExecution } = makeRecorder(status);
@@ -115,6 +147,7 @@ function setup(status: "ready" | "disabled", ctx: unknown = CTX) {
     createRecorder,
     createOperations,
     createAgentRecorder,
+    sync: syncDeps(),
   });
   const h = handlers(pi);
 
@@ -275,6 +308,7 @@ describe("piAtuinHistory — agent tool recording wiring", () => {
         capturedNotify = input.notify as (m: string, l: string) => void;
         return agent;
       },
+      sync: syncDeps(),
     });
     const h = handlers(pi);
     h.get("session_start")!({ type: "session_start" }, interactiveCtx);
@@ -304,6 +338,7 @@ describe("piAtuinHistory — agent tool recording wiring", () => {
         capturedNotify = input.notify as (m: string, l: string) => void;
         return agent;
       },
+      sync: syncDeps(),
     });
     const h = handlers(pi);
     h.get("session_start")!({ type: "session_start" }, printCtx);
@@ -336,6 +371,7 @@ describe("piAtuinHistory — agent tool recording wiring", () => {
         capturedNotify = input.notify as (m: string, l: string) => void;
         return agent;
       },
+      sync: syncDeps(),
     });
     const h = handlers(pi);
     h.get("session_start")!({ type: "session_start" }, rpcCtx);
@@ -368,6 +404,7 @@ describe("piAtuinHistory — agent tool recording wiring", () => {
       createRecorder: () => recorder,
       createOperations: () => ({ exec: vi.fn() }) as never,
       createAgentRecorder: () => agent,
+      sync: syncDeps(),
     });
     const h = handlers(pi);
     h.get("session_start")!({ type: "session_start" }, printCtx);
@@ -389,6 +426,7 @@ describe("piAtuinHistory — agent tool recording wiring", () => {
       createRecorder: () => recorders.shift()!,
       createOperations: () => ({ exec: vi.fn() }) as never,
       createAgentRecorder: () => agents[agentCalls++]!,
+      sync: syncDeps(),
     });
     const h = handlers(pi);
     h.get("session_start")!({ type: "session_start" }, CTX);
@@ -411,5 +449,121 @@ describe("piAtuinHistory — agent tool recording wiring", () => {
     expect(recorder.close).toHaveBeenCalledOnce();
     h.get("tool_execution_end")!(TOOL_EXECUTION_END_EVENT, CTX);
     expect(agent.onToolExecutionEnd).not.toHaveBeenCalled();
+  });
+});
+
+describe("piAtuinHistory — picker and sync commands", () => {
+  function commandDef(
+    pi: ExtensionAPI,
+    name: string,
+  ): { handler: (args: string, ctx: unknown) => Promise<void> } {
+    const call = (
+      pi.registerCommand as ReturnType<typeof vi.fn>
+    ).mock.calls.find(([commandName]) => commandName === name);
+    expect(call, `command ${name} registered`).toBeDefined();
+    return call![1] as {
+      handler: (args: string, ctx: unknown) => Promise<void>;
+    };
+  }
+
+  function baseDeps(
+    overrides: Partial<AtuinHistoryExtensionDependencies> = {},
+  ): AtuinHistoryExtensionDependencies {
+    return {
+      createDeps: () => ({}) as HistoryRecorderDeps,
+      createRecorder: () => makeRecorder("disabled").recorder,
+      createOperations: () => ({ exec: vi.fn() }) as never,
+      createAgentRecorder: () => makeAgentRecorder().agent,
+      sync: syncDeps(),
+      ...overrides,
+    };
+  }
+
+  it("registers /atuin:history and /atuin:sync next to alt+h", () => {
+    const pi = makeExtensionApi();
+    piAtuinHistory(pi, baseDeps());
+    const names = (
+      pi.registerCommand as ReturnType<typeof vi.fn>
+    ).mock.calls.map((call) => call[0]);
+    expect(names).toContain("atuin:history");
+    expect(names).toContain("atuin:sync");
+    const shortcuts = (pi.registerShortcut as ReturnType<typeof vi.fn>).mock
+      .calls;
+    expect(shortcuts.map((call) => call[0])).toContain("alt+h");
+  });
+
+  it("/atuin:history opens the picker through the shared controller", async () => {
+    const pi = makeExtensionApi();
+    const open = vi.fn(async () => null);
+    const service: PickerService = {
+      status: "ready",
+      ignoredFilterModes: [],
+      open,
+      close: vi.fn(),
+    };
+    piAtuinHistory(
+      pi,
+      baseDeps({
+        picker: {
+          readSetting: () => "auto",
+          createDeps: () => ({}) as never,
+          createService: () => service,
+        },
+      }),
+    );
+    const ctx = {
+      cwd: "/work/project",
+      mode: "tui",
+      ui: {
+        notify: vi.fn(),
+        getEditorText: () => "",
+        setEditorText: vi.fn(),
+      },
+    };
+    await commandDef(pi, "atuin:history").handler("", ctx);
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  it("/atuin:sync runs a manual sync through the session service", async () => {
+    const pi = makeExtensionApi();
+    const { service, manualSync } = fakeSyncService({
+      status: "synced",
+      uploaded: 1,
+      downloaded: 0,
+    });
+    const notify = vi.fn();
+    const ctx = {
+      cwd: "/tmp",
+      mode: "tui",
+      ui: { notify },
+    };
+    piAtuinHistory(pi, baseDeps({ sync: syncDeps(service) }));
+    const h = handlers(pi);
+    h.get("session_start")!({ type: "session_start" }, ctx);
+
+    await commandDef(pi, "atuin:sync").handler("", ctx);
+    expect(manualSync).toHaveBeenCalledOnce();
+    expect(notify).toHaveBeenCalledWith(
+      expect.stringContaining("uploaded 1"),
+      "info",
+    );
+
+    h.get("session_shutdown")!({ type: "session_shutdown" }, ctx);
+    expect(service.close).toHaveBeenCalledOnce();
+  });
+
+  it("/atuin:sync reports unavailable before session_start", async () => {
+    const pi = makeExtensionApi();
+    piAtuinHistory(pi, baseDeps());
+    const notify = vi.fn();
+    await commandDef(pi, "atuin:sync").handler("", {
+      cwd: "/tmp",
+      mode: "tui",
+      ui: { notify },
+    });
+    expect(notify).toHaveBeenCalledWith(
+      "Atuin sync is not available in this session",
+      "warning",
+    );
   });
 });

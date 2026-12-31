@@ -23,6 +23,13 @@ import {
   type AtuinHistoryPickerDependencies,
 } from "./history-picker";
 import { createSessionNotifier } from "./session-notify";
+import {
+  createAtuinSyncRuntime,
+  type AtuinSyncRuntimeDependencies,
+} from "./sync-runtime";
+
+const HISTORY_COMMAND_NAME = "atuin:history";
+const SYNC_COMMAND_NAME = "atuin:sync";
 
 /** DI seam so entrypoint tests never touch the host or the filesystem. */
 export interface AtuinHistoryExtensionDependencies {
@@ -32,12 +39,14 @@ export interface AtuinHistoryExtensionDependencies {
   createRecorder?: (input: { deps: HistoryRecorderDeps }) => HistoryRecorder;
   /** Pi's local bash backend; injectable for tests. */
   createOperations?: () => BashOperations;
-  /** `alt+h` picker seams (settings reader, service factory, overlay). */
+  /** `alt+h`/`/atuin:history` picker seams (settings reader, service factory, overlay). */
   picker?: AtuinHistoryPickerDependencies;
   /** Agent tool-execution recorder; injectable for tests. */
   createAgentRecorder?: (
     input: CreateAgentExecutionRecorderInput,
   ) => AgentExecutionRecorder;
+  /** `/atuin:sync` + auto-sync seams (service deps and factory). */
+  sync?: AtuinSyncRuntimeDependencies;
 }
 
 interface ActiveSession {
@@ -61,6 +70,10 @@ interface ActiveSession {
  *   executed bash/powershell tool call — nested `parentToolCallId` calls
  *   included — with agent attribution, in every Pi mode.
  *
+ * The same entrypoint owns the history picker (`alt+h` and
+ * `/atuin:history`) and Atuin sync (`/atuin:sync` plus the automatic-sync
+ * poll), per the spec's entrypoint split.
+ *
  * Recording is fully transparent and fail-open — filter drops and store
  * errors surface as redacted warnings (immediate for user commands, one
  * aggregated warning per agent run; `ui.notify` interactively, stderr in
@@ -81,10 +94,26 @@ export default function piAtuinHistory(
   const pickerController = createAtuinHistoryPickerController(
     dependencies.picker ?? {},
   );
+  const syncRuntime = createAtuinSyncRuntime(dependencies.sync ?? {});
 
   pi.registerShortcut("alt+h", {
     description: "Search Atuin shell history",
     handler: (ctx) => pickerController.open(ctx),
+  });
+
+  pi.registerCommand(HISTORY_COMMAND_NAME, {
+    description: "Search Atuin shell history (same as alt+h)",
+    handler: async (_args, ctx) => {
+      await pickerController.open(ctx);
+    },
+  });
+
+  pi.registerCommand(SYNC_COMMAND_NAME, {
+    description:
+      "Sync Atuin history records now (uploads and/or downloads per [sync] mode)",
+    handler: async (_args, ctx) => {
+      await syncRuntime.syncNow(ctx);
+    },
   });
 
   let active: ActiveSession | undefined;
@@ -119,6 +148,7 @@ export default function piAtuinHistory(
       notify,
     });
     active = { recorder, operations, agent };
+    syncRuntime.start(ctx);
   });
 
   pi.on("user_bash", (event) => {
@@ -161,6 +191,7 @@ export default function piAtuinHistory(
   });
 
   pi.on("session_shutdown", () => {
+    syncRuntime.stop();
     pickerController.close();
     active?.agent.close();
     active?.recorder.close();
