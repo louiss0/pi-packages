@@ -127,6 +127,129 @@ describe("createLegacySyncClient.login", () => {
   });
 });
 
+describe("createLegacySyncClient.register", () => {
+  it("checks the username then POSTs {email,username,password} to /register", async () => {
+    const { fetch, calls } = fetchReturning(
+      (() => {
+        let n = 0;
+        return () => {
+          n += 1;
+          // First call: GET /user/{username} → 404 (name available).
+          // Second: POST /register → session.
+          return n === 1
+            ? jsonResponse(404, { reason: "not found" })
+            : jsonResponse(200, { session: "reg-tok", auth: "cli" });
+        };
+      })(),
+    );
+    const client = createLegacySyncClient({
+      syncAddress: "https://sync.example.com",
+      fetch,
+    });
+    const result = await client.register("alice", "a@b.c", "s3cret");
+    expect(result.session).toBe("reg-tok");
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.url).toBe("https://sync.example.com/user/alice");
+    expect((calls[0]!.init as { method: string }).method).toBe("GET");
+
+    const post = calls[1]!;
+    expect(post.url).toBe("https://sync.example.com/register");
+    const init = post.init as {
+      method: string;
+      headers: Record<string, string>;
+      body: string;
+    };
+    expect(init.method).toBe("POST");
+    expect(init.headers["content-type"]).toBe("application/json");
+    expect(init.headers["atuin-version"]).toBe("18.30.0");
+    expect(JSON.parse(init.body)).toEqual({
+      email: "a@b.c",
+      username: "alice",
+      password: "s3cret",
+    });
+  });
+
+  it("fails with username-taken when GET /user/{username} succeeds", async () => {
+    const { fetch, calls } = fetchReturning(jsonResponse(200, {}));
+    const client = createLegacySyncClient({
+      syncAddress: "https://sync.example.com",
+      fetch,
+    });
+    await expect(
+      client.register("alice", "a@b.c", "s3cret"),
+    ).rejects.toMatchObject({ code: "account.username-taken" });
+    // The register POST must never be attempted.
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("https://sync.example.com/user/alice");
+  });
+
+  it("url-encodes the username in the availability check", async () => {
+    const { fetch, calls } = fetchReturning(
+      (() => {
+        let n = 0;
+        return () => {
+          n += 1;
+          return n === 1
+            ? jsonResponse(404, {})
+            : jsonResponse(200, { session: "tok" });
+        };
+      })(),
+    );
+    const client = createLegacySyncClient({
+      syncAddress: "https://sync.example.com",
+      fetch,
+    });
+    await client.register("a b/c", "a@b.c", "pw");
+    expect(calls[0]!.url).toBe("https://sync.example.com/user/a%20b%2Fc");
+  });
+
+  it("surfaces {reason} errors from the register POST", async () => {
+    const { fetch } = fetchReturning(
+      (() => {
+        let n = 0;
+        return () => {
+          n += 1;
+          return n === 1
+            ? jsonResponse(404, {})
+            : jsonResponse(400, { reason: "email already registered" });
+        };
+      })(),
+    );
+    const client = createLegacySyncClient({
+      syncAddress: "https://sync.example.com",
+      fetch,
+    });
+    await expect(
+      client.register("alice", "a@b.c", "s3cret"),
+    ).rejects.toMatchObject({
+      code: "account.http",
+      message: expect.stringContaining("email already registered"),
+    });
+  });
+
+  it("rejects a register response without atuin-version or session", async () => {
+    const { fetch } = fetchReturning(
+      (() => {
+        let n = 0;
+        return () => {
+          n += 1;
+          return n === 1
+            ? jsonResponse(404, {})
+            : jsonResponse(200, { session: "x" }, {});
+        };
+      })(),
+    );
+    const client = createLegacySyncClient({
+      syncAddress: "https://sync.example.com",
+      fetch,
+    });
+    await expect(
+      client.register("alice", "a@b.c", "s3cret"),
+    ).rejects.toMatchObject({ code: "account.version" });
+  });
+});
+
 describe("recordStatus / recordNext", () => {
   it("sends the session token as `Authorization: Token <t>`", async () => {
     const { fetch, calls } = fetchReturning(jsonResponse(200, { hosts: {} }));

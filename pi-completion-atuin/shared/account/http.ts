@@ -62,6 +62,16 @@ export interface LegacySyncClientOptions {
 
 export interface LegacySyncClient {
   login(username: string, password: string): Promise<{ session: string }>;
+  /**
+   * Legacy registration, mirroring upstream `api_client::register`:
+   * `GET /user/{username}` first (a success means the name is taken), then
+   * `POST /register` with `{email, username, password}`.
+   */
+  register(
+    username: string,
+    email: string,
+    password: string,
+  ): Promise<{ session: string }>;
   recordStatus(sessionToken: string): Promise<unknown>;
   recordNext(
     sessionToken: string,
@@ -156,14 +166,14 @@ export function createLegacySyncClient(
   const { syncAddress, fetch: httpFetch } = options;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  async function request(
+  /** Transport + version headers only; the caller decides on status handling. */
+  async function send(
     method: "GET" | "POST",
     url: string,
     init: { headers?: Record<string, string>; body?: string } = {},
   ): Promise<HttpResponse> {
-    let response: HttpResponse;
     try {
-      response = await httpFetch(url, {
+      return await httpFetch(url, {
         method,
         headers: {
           "user-agent": ATUIN_USER_AGENT,
@@ -183,7 +193,14 @@ export function createLegacySyncClient(
         error,
       );
     }
-    return checkedResponse(response, url);
+  }
+
+  async function request(
+    method: "GET" | "POST",
+    url: string,
+    init: { headers?: Record<string, string>; body?: string } = {},
+  ): Promise<HttpResponse> {
+    return checkedResponse(await send(method, url, init), url);
   }
 
   return {
@@ -204,6 +221,43 @@ export function createLegacySyncClient(
         throw accountError(
           "account.login-failed",
           "login response did not contain a session token",
+        );
+      }
+      return { session: parsed.session };
+    },
+
+    async register(username, email, password) {
+      // Upstream probes `GET /user/{username}` first: any 2xx means the name
+      // is taken and registration must not be attempted. The probe carries
+      // no auth and is not version-checked upstream; transport failures
+      // still abort.
+      const probeUrl = appendUrlPath(
+        syncAddress,
+        `user/${encodeURIComponent(username)}`,
+      );
+      const probe = await send("GET", probeUrl);
+      if (probe.status >= 200 && probe.status < 300) {
+        throw accountError(
+          "account.username-taken",
+          `username "${username}" is already in use on ${syncAddress}`,
+        );
+      }
+
+      const url = appendUrlPath(syncAddress, "register");
+      const response = await request("POST", url, {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, username, password }),
+      });
+      ensureVersion(response.headers, url);
+      const parsed = (await response.json()) as {
+        session?: unknown;
+        auth?: unknown;
+        user_id?: unknown;
+      };
+      if (typeof parsed.session !== "string" || parsed.session === "") {
+        throw accountError(
+          "account.login-failed",
+          "register response did not contain a session token",
         );
       }
       return { session: parsed.session };
