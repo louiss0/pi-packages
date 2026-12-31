@@ -66,7 +66,8 @@ export interface SyncFetchResponse {
 export interface SyncFetchInit {
   method: string;
   headers: Record<string, string>;
-  body?: string;
+  /** JSON text for API calls; raw bytes for the presigned blob PUT. */
+  body?: string | Uint8Array;
   signal?: AbortSignal;
   /** `"manual"` returns 3xx responses to the caller (used for the
    *  extra_headers same-origin redirect policy); `"follow"` delegates. */
@@ -104,6 +105,17 @@ export interface SyncApiClient {
    * unauthenticated (S3 rejects presigned requests carrying auth headers).
    */
   downloadPackfile(manifestId: string): Promise<Uint8Array>;
+  /**
+   * Upstream `Client::upload_packfile`: POST the manifest descriptor for a
+   * presigned upload URL, PUT the blob bytes unauthenticated (S3 rejects
+   * presigned requests carrying auth), then confirm. `recordIds` are the
+   * covered record ids the packed blob contains.
+   */
+  uploadPackfile(
+    manifestId: string,
+    recordIds: readonly string[],
+    blob: Uint8Array,
+  ): Promise<void>;
   /**
    * Upstream `CapClient::get_server` reduced to the raw advertised value:
    * `undefined` when capabilities were never fetched or the name is absent
@@ -246,7 +258,16 @@ export function createSyncClient(options: SyncClientOptions): SyncApiClient {
       const response = await fetch(url, {
         method: init.method,
         headers: init.headers,
-        ...(init.body !== undefined ? { body: init.body } : {}),
+        // `new Uint8Array(u8)` re-types the copy as `Uint8Array<ArrayBuffer>`,
+        // which DOM `BodyInit` accepts (`ArrayBufferView<ArrayBuffer>`).
+        ...(init.body !== undefined
+          ? {
+              body:
+                typeof init.body === "string"
+                  ? init.body
+                  : new Uint8Array(init.body),
+            }
+          : {}),
         ...(init.signal !== undefined ? { signal: init.signal } : {}),
         ...(init.redirect !== undefined ? { redirect: init.redirect } : {}),
       });
@@ -332,7 +353,7 @@ export function createSyncClient(options: SyncClientOptions): SyncApiClient {
   async function transport(
     method: string,
     url: string,
-    init: { headers: Record<string, string>; body?: string },
+    init: { headers: Record<string, string>; body?: string | Uint8Array },
   ): Promise<SyncFetchResponse> {
     const signal = AbortSignal.timeout(timeoutMs);
     let current = url;
@@ -397,7 +418,7 @@ export function createSyncClient(options: SyncClientOptions): SyncApiClient {
   async function send(
     method: string,
     url: string,
-    init: { headers?: Record<string, string>; body?: string } = {},
+    init: { headers?: Record<string, string>; body?: string | Uint8Array } = {},
   ): Promise<SyncFetchResponse> {
     await capsChain;
     const headers: Record<string, string> = {
@@ -570,6 +591,67 @@ export function createSyncClient(options: SyncClientOptions): SyncApiClient {
       blob.url ??= downloadUrl;
       await checkedResponse(blob, downloadUrl);
       return blob.bytes();
+    },
+
+    /**
+     * Upstream `Client::upload_packfile` + `put_packfile` +
+     * `confirm_packfile`: `POST api/v0/packfiles` with the serde_json
+     * descriptor `{manifest_id, records, packfile_size_bytes}` yields
+     * `{upload_url}`; the blob goes to that presigned URL through a bare
+     * client — no auth, no extra headers, default redirect following —
+     * then `POST api/v0/packfiles/{id}/confirm` (idempotent server-side).
+     * Upstream fans a page's packfiles out 16-wide; the hook calls this
+     * once per manifest.
+     */
+    async uploadPackfile(manifestId, recordIds, blob) {
+      const url = appendUrlPath(syncAddress, "api/v0/packfiles");
+      const body = JSON.stringify({
+        manifest_id: manifestId,
+        records: recordIds,
+        packfile_size_bytes: blob.length,
+      });
+      const response = await send("POST", url, {
+        headers: { "content-type": "application/json" },
+        body,
+      });
+      await checkedResponse(response, url);
+      const parsed = await parseBody(response, "packfile upload");
+
+      // `PackfileResponse { upload_url }` — serde `Url` requires an
+      // absolute URL, so a non-string or unparseable value fails here.
+      const uploadUrl =
+        isJsonObjectValue(parsed) && typeof parsed["upload_url"] === "string"
+          ? parsed["upload_url"]
+          : undefined;
+      if (uploadUrl === undefined) {
+        throw remoteRequest("packfile upload response has an unexpected shape");
+      }
+      try {
+        new URL(uploadUrl);
+      } catch (error) {
+        throw remoteRequest("packfile upload_url is not a valid URL", error);
+      }
+
+      // `put_packfile`: `lfs_client` — unauthenticated by design; S3 rejects
+      // presigned requests that also carry an Authorization header.
+      const signal = AbortSignal.timeout(timeoutMs);
+      const put = await fetchImpl(uploadUrl, {
+        method: "PUT",
+        headers: {},
+        body: blob,
+        signal,
+        redirect: "follow",
+      });
+      put.url ??= uploadUrl;
+      await checkedResponse(put, uploadUrl);
+
+      // `confirm_packfile`: idempotent — the server no-ops a repeat.
+      const confirmUrl = appendUrlPath(
+        syncAddress,
+        `api/v0/packfiles/${manifestId}/confirm`,
+      );
+      const confirm = await send("POST", confirmUrl);
+      await checkedResponse(confirm, confirmUrl);
     },
 
     async getServerCapability(name) {

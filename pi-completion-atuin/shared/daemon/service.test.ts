@@ -171,7 +171,7 @@ describe("probeDaemonIpc", () => {
       sockets.add(socket);
       socket.once("close", () => sockets.delete(socket));
       socket.on("data", () => {
-        /* intentionally empty */
+        // Accept-and-discard: the fake peer never sends.
       });
     });
     await new Promise<void>((resolve) =>

@@ -50,9 +50,13 @@ export interface PackfileManifestRef {
 /**
  * Upstream `PackIA` serialized with serde_json — field order is frozen
  * (`manifest_id`, `manifest_idx`, `manifest_version`, `host`, `tag`),
- * matching the pinned upstream serialization test.
+ * matching the pinned upstream serialization test. Shared by the unpack
+ * path (`unpack_records`) and the pack path (`pack_records`), which seals
+ * and opens blobs under the same assertion.
  */
-function packfileImplicitAssertion(manifest: PackfileManifestRef): string {
+export function packfileImplicitAssertion(
+  manifest: PackfileManifestRef,
+): string {
   return (
     `{"manifest_id":${JSON.stringify(manifest.id)},` +
     `"manifest_idx":${manifest.idx},` +

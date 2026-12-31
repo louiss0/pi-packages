@@ -15,7 +15,13 @@ interface RecordedCall {
   url: string;
   method: string;
   headers: Record<string, string>;
-  body?: string;
+  body?: string | Uint8Array;
+}
+
+/** Request bodies are JSON text except packfile blob PUTs (raw bytes). */
+function bodyText(body: string | Uint8Array | undefined): string {
+  if (body === undefined) return "";
+  return typeof body === "string" ? body : new TextDecoder().decode(body);
 }
 
 function jsonResponse(
@@ -316,7 +322,7 @@ describe("postRecords", () => {
     const post = calls.find((c) => c.method === "POST")!;
     expect(post.url).toBe(STATUS_URL);
     expect(post.headers["content-type"]).toBe("application/json");
-    const body = JSON.parse(post.body!) as Record<string, unknown>[];
+    const body = JSON.parse(bodyText(post.body)) as Record<string, unknown>[];
     expect(body).toHaveLength(2);
     expect(body[0]).toMatchObject({ idx: 0, tag: "history" });
     expect(body[0]).toHaveProperty("host.id");
@@ -329,8 +335,8 @@ describe("postRecords", () => {
       "/api/v0/capabilities": EMPTY_CAPS,
       "/api/v0/record": (call) => {
         if (call.method === "GET") return okJson({ hosts: {} });
-        posts.push(call.body!);
-        const count = (JSON.parse(call.body!) as unknown[]).length;
+        posts.push(bodyText(call.body));
+        const count = (JSON.parse(bodyText(call.body)) as unknown[]).length;
         // Simulate a server that only accepts single-record posts.
         return count > 1 ? jsonResponse(413, "too large") : okJson(null);
       },
@@ -374,11 +380,13 @@ describe("postRecords", () => {
     await client.postRecords(records);
     const posts = calls.filter((c) => c.method === "POST");
     // First POST must already be a split (sum of raw > 2MiB => no attempt).
-    const first = JSON.parse(posts[0]!.body!) as { idx: number }[];
+    const first = JSON.parse(bodyText(posts[0]!.body)) as { idx: number }[];
     expect(first.length).toBeLessThan(3);
     // Every posted body stays under the limit.
     for (const post of posts) {
-      expect(Buffer.byteLength(post.body!, "utf8")).toBeLessThanOrEqual(
+      expect(
+        Buffer.byteLength(bodyText(post.body), "utf8"),
+      ).toBeLessThanOrEqual(
         2 * 1024 * 1024 + 4096, // json overhead slack for the single-record case
       );
     }
@@ -580,5 +588,114 @@ describe("downloadPackfile", () => {
     await expect(client.downloadPackfile(MANIFEST_ID)).rejects.toMatchObject({
       kind: "remote-request",
     });
+  });
+});
+
+describe("uploadPackfile", () => {
+  const MANIFEST_ID = "00000000-0000-7000-8000-0000000000f2";
+  const PACKFILES_URL = "https://sync.example.com/api/v0/packfiles";
+  const CONFIRM_URL = `https://sync.example.com/api/v0/packfiles/${MANIFEST_ID}/confirm`;
+  const UPLOAD_URL = "https://files.example.com/upload/abc?sig=1";
+  const BLOB = new Uint8Array([0x28, 0xb5, 0x2f, 0xfd, 9, 8, 7]);
+  const RECORD_IDS = [
+    "00000000-0000-7000-8000-0000000000a1",
+    "00000000-0000-7000-8000-0000000000a2",
+  ];
+
+  function uploadRoutes(
+    overrides: Partial<
+      Record<
+        string,
+        (call: RecordedCall) => SyncFetchResponse | Promise<SyncFetchResponse>
+      >
+    > = {},
+  ) {
+    return routedFetch({
+      "/api/v0/capabilities": EMPTY_CAPS,
+      "/api/v0/packfiles": (call) => {
+        if (call.method === "POST") {
+          return okJson({ upload_url: UPLOAD_URL });
+        }
+        return jsonResponse(404, { reason: "unexpected" });
+      },
+      "/upload/abc": () => okJson(null),
+      [`/api/v0/packfiles/${MANIFEST_ID}/confirm`]: () => okJson(null),
+      ...overrides,
+    });
+  }
+
+  it("posts the descriptor, PUTs the blob without auth, then confirms", async () => {
+    const { fetch, calls } = uploadRoutes();
+    const client = makeClient(fetch, {
+      extraHeaders: { "x-custom": "yes" },
+    });
+
+    await client.uploadPackfile(MANIFEST_ID, RECORD_IDS, BLOB);
+
+    const descriptor = calls.find((c) => c.url === PACKFILES_URL)!;
+    expect(descriptor.method).toBe("POST");
+    expect(descriptor.headers["content-type"]).toBe("application/json");
+    expect(descriptor.headers["authorization"]).toBe("Token session-token");
+    expect(JSON.parse(bodyText(descriptor.body))).toEqual({
+      manifest_id: MANIFEST_ID,
+      records: RECORD_IDS,
+      packfile_size_bytes: BLOB.length,
+    });
+
+    const put = calls.find((c) => c.url === UPLOAD_URL)!;
+    expect(put.method).toBe("PUT");
+    // The presigned PUT carries no Atuin auth or extra headers (upstream
+    // `lfs_client`), and the raw blob bytes are the body.
+    expect(put.headers["authorization"]).toBeUndefined();
+    expect(put.headers["x-custom"]).toBeUndefined();
+    expect(put.body).toBeInstanceOf(Uint8Array);
+    expect([...(put.body as Uint8Array)]).toEqual([...BLOB]);
+
+    const confirm = calls.find((c) => c.url === CONFIRM_URL)!;
+    expect(confirm.method).toBe("POST");
+    expect(confirm.headers["authorization"]).toBe("Token session-token");
+    expect(confirm.body).toBeUndefined();
+
+    // Order: descriptor -> blob PUT -> confirm.
+    const order = [
+      calls.indexOf(descriptor),
+      calls.indexOf(put),
+      calls.indexOf(confirm),
+    ];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it("surfaces descriptor failures as remote-request without touching the blob", async () => {
+    const { fetch, calls } = uploadRoutes({
+      "/api/v0/packfiles": () =>
+        jsonResponse(400, { reason: "unknown manifest" }),
+    });
+    const client = makeClient(fetch);
+    await expect(
+      client.uploadPackfile(MANIFEST_ID, RECORD_IDS, BLOB),
+    ).rejects.toMatchObject({ kind: "remote-request" });
+    expect(calls.some((c) => c.url === UPLOAD_URL)).toBe(false);
+    expect(calls.some((c) => c.url === CONFIRM_URL)).toBe(false);
+  });
+
+  it("rejects a malformed upload_url", async () => {
+    const { fetch } = uploadRoutes({
+      "/api/v0/packfiles": () => okJson({ upload_url: 42 }),
+    });
+    const client = makeClient(fetch);
+    await expect(
+      client.uploadPackfile(MANIFEST_ID, RECORD_IDS, BLOB),
+    ).rejects.toMatchObject({ kind: "remote-request" });
+  });
+
+  it("surfaces presigned PUT failures as remote-request without confirming", async () => {
+    const { fetch, calls } = uploadRoutes({
+      "/upload/abc": () => jsonResponse(403, "expired signature"),
+    });
+    const client = makeClient(fetch);
+    await expect(
+      client.uploadPackfile(MANIFEST_ID, RECORD_IDS, BLOB),
+    ).rejects.toMatchObject({ kind: "remote-request" });
+    expect(calls.some((c) => c.url === CONFIRM_URL)).toBe(false);
   });
 });

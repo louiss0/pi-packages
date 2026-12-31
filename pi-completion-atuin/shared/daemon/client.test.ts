@@ -74,7 +74,7 @@ function fakeCallObject(): {
       return call;
     },
     cancel() {
-      /* intentionally empty */
+      // Fake calls are never cancelled in these tests.
     },
   };
   return {
@@ -147,7 +147,7 @@ function fakeDeleteHistory(
         return stream;
       },
       cancel() {
-        /* intentionally empty */
+        // Fake streams are never cancelled in these tests.
       },
     };
     return stream as unknown as ClientWritableStream<unknown>;
@@ -728,7 +728,7 @@ describe("createDaemonSession", () => {
           return stream;
         },
         cancel() {
-          /* intentionally empty */
+          // Fake streams are never cancelled in these tests.
         },
       };
       return stream as unknown as ClientWritableStream<unknown>;
@@ -915,7 +915,7 @@ describe("grpc-js integration against a mock daemon", () => {
       sockets.add(socket);
       socket.once("close", () => sockets.delete(socket));
       socket.on("data", () => {
-        /* intentionally empty */
+        // Accept-and-discard: the fake peer never sends.
       });
     });
     await new Promise<void>((resolve) =>

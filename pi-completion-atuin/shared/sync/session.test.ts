@@ -195,6 +195,10 @@ class FakeSyncServer implements SyncApiClient {
   downloadPackfile(): Promise<Uint8Array> {
     return Promise.reject(new Error("no packfile blobs in this fake"));
   }
+
+  uploadPackfile(): Promise<void> {
+    return Promise.reject(new Error("no packfile uploads in this fake"));
+  }
 }
 
 // ---------------------------------------------------------------------------
