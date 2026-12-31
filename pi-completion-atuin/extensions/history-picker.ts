@@ -16,6 +16,7 @@ import {
 } from "../shared/picker/service";
 import { DEFAULT_ATUIN_EXTENSION_SETTINGS } from "../shared/settings";
 import { EXTENSION_NAME } from "../shared/state/types";
+import { createSessionNotifier } from "./session-notify";
 
 export const ATUIN_HISTORY_PICKER_ITEM_LIMIT = 15;
 
@@ -131,11 +132,21 @@ export function createAtuinHistoryPickerController(
   let service: PickerService | undefined;
   let serviceCwd: string | undefined;
   let unavailableNotified = false;
+  /** Set by `close()`; suppresses error notices from in-flight opens. */
+  let closed = false;
+  /**
+   * Cancels the in-flight corpus scan for `service`. Recreated whenever the
+   * service is (re)created; `close()` and session-cwd changes abort it so a
+   * large `history.db` scan never keeps running for a dead picker.
+   */
+  let scanAbort: AbortController | undefined;
 
   const ensureService = (ctx: ExtensionContext): PickerService => {
     // Recreate when the session cwd changed (defensive — Pi sessions are
     // normally cwd-stable for their whole lifetime).
     if (service === undefined || serviceCwd !== ctx.cwd) {
+      scanAbort?.abort();
+      scanAbort = undefined;
       service?.close();
       const deps = createDeps({ cwd: ctx.cwd });
       const backend = resolveBackend(
@@ -148,9 +159,10 @@ export function createAtuinHistoryPickerController(
       );
       service = createService({ backend, deps });
       serviceCwd = ctx.cwd;
+      scanAbort = new AbortController();
       unavailableNotified = false;
       if (service.ignoredFilterModes.length > 0) {
-        ctx.ui.notify(
+        createSessionNotifier(ctx)(
           `${EXTENSION_NAME}: ignoring unrecognized filter_mode value(s): ` +
             service.ignoredFilterModes.join(", "),
           "warning",
@@ -162,12 +174,27 @@ export function createAtuinHistoryPickerController(
 
   return {
     async open(ctx: ExtensionContext): Promise<void> {
+      closed = false;
+      const notify = createSessionNotifier(ctx);
+      // The session abort signal (agent run teardown) also cancels an
+      // in-flight corpus scan; `close()` aborts via `scanAbort` directly.
+      const onSessionAbort = () => scanAbort?.abort();
+      const sessionSignal = ctx.signal;
+      if (sessionSignal !== undefined) {
+        if (sessionSignal.aborted) {
+          onSessionAbort();
+        } else {
+          sessionSignal.addEventListener("abort", onSessionAbort, {
+            once: true,
+          });
+        }
+      }
       try {
         const pickerService = ensureService(ctx);
         if (pickerService.status !== "ready") {
           if (!unavailableNotified) {
             unavailableNotified = true;
-            ctx.ui.notify(
+            notify(
               `${EXTENSION_NAME}: history picker unavailable` +
                 (pickerService.detail !== undefined
                   ? ` — ${pickerService.detail}`
@@ -178,7 +205,10 @@ export function createAtuinHistoryPickerController(
           return;
         }
 
-        const opening = pickerService.open();
+        const scanSignal = scanAbort?.signal;
+        const opening = pickerService.open(
+          scanSignal !== undefined ? { signal: scanSignal } : undefined,
+        );
         let session = await Promise.race([
           opening,
           new Promise<"pending">((resolve) =>
@@ -186,7 +216,7 @@ export function createAtuinHistoryPickerController(
           ),
         ]);
         if (session === "pending") {
-          ctx.ui.notify(`${EXTENSION_NAME}: loading history…`, "info");
+          notify(`${EXTENSION_NAME}: loading history…`, "info");
           session = await opening;
         }
         if (session === null) {
@@ -209,18 +239,29 @@ export function createAtuinHistoryPickerController(
         if (plan.text !== null) {
           ctx.ui.setEditorText(plan.text);
         } else if (plan.notice !== null) {
-          ctx.ui.notify(plan.notice, "warning");
+          notify(plan.notice, "warning");
         }
       } catch (error) {
+        // A scan cancelled by close()/session abort resolves to null rather
+        // than throwing, but a store closed mid-iteration can still surface
+        // here — and shutdown must not produce a late error notice.
+        if (closed) {
+          return;
+        }
         const message =
           error instanceof Error && error.message.length > 0
             ? error.message
             : "Failed to open Atuin history";
-        ctx.ui.notify(message, "error");
+        notify(message, "error");
+      } finally {
+        sessionSignal?.removeEventListener("abort", onSessionAbort);
       }
     },
 
     close(): void {
+      closed = true;
+      scanAbort?.abort();
+      scanAbort = undefined;
       service?.close();
       service = undefined;
       serviceCwd = undefined;

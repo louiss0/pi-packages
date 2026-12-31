@@ -15,8 +15,11 @@ export type AtuinAccountErrorCode =
   | "account.protocol-mismatch"
   /** A credential is not an `atapi_`-prefixed Hub API token. */
   | "account.token-invalid"
-  /** The Hub reported the sign-in or token attempt as failed. */
+  /** The Hub reported the sign-in, token, or account-mutation attempt as
+   *  failed (wrong credentials, rejected password change, bad TOTP code). */
   | "account.auth-failed"
+  /** No session material exists for the configured sync protocol. */
+  | "account.not-logged-in"
   /** Browser sign-in polling exceeded the ten-minute window. */
   | "account.auth-timeout"
   /** A legacy session already exists; logout first. */
@@ -47,9 +50,9 @@ export type AtuinAccountErrorCode =
   | "account.username-taken"
   /** The Hub rejected a direct `/api/v0/register` request. */
   | "account.register-failed"
-  /** Registration password prompt returned empty. */
+  /** A required password prompt (register or change) returned empty. */
   | "account.password-required"
-  /** Registration password confirmation did not match. */
+  /** A new-password confirmation did not match the first entry. */
   | "account.password-mismatch"
   /** No key file and no `ATUIN_ENCRYPTION_KEY` for `/atuin:key`. */
   | "account.key-missing"

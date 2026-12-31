@@ -37,6 +37,10 @@ import {
   type AtuinLogoutResult,
 } from "../shared/account/logout";
 import {
+  runPasswordChange,
+  type PasswordChangeResult,
+} from "../shared/account/password";
+import {
   runRegister,
   type RegisterOptions,
   type RegisterResult,
@@ -64,6 +68,7 @@ const LOGIN_COMMAND_NAME = "atuin:login";
 const REGISTER_COMMAND_NAME = "atuin:register";
 const LOGOUT_COMMAND_NAME = "atuin:logout";
 const KEY_COMMAND_NAME = "atuin:key";
+const PASSWORD_COMMAND_NAME = "atuin:password";
 const STATUS_SUBCOMMAND = "status";
 
 /**
@@ -423,6 +428,9 @@ export interface AtuinAccountExtensionDependencies {
   inspectLoginState?: (backend: AtuinBackend) => AtuinStateSnapshot;
   /** Logout orchestrator; defaults to the real `runAtuinLogout`. */
   runLogout?: (deps: AtuinLogoutDeps) => Promise<AtuinLogoutResult>;
+  /** Password-change orchestrator; defaults to the real
+   *  `runPasswordChange`. */
+  runPasswordChange?: (deps: AtuinLoginDeps) => Promise<PasswordChangeResult>;
   /** Logout dependency factory; defaults to `createNodeLogoutDeps`. */
   createLogoutDeps?: (input: NodeLogoutDepsInput) => AtuinLogoutDeps;
   /** Key resolution for `/atuin:key`; defaults to `resolveKeyDisplay` over
@@ -634,6 +642,39 @@ async function runAtuinRegister(
   }
 }
 
+function passwordResultMessage(result: PasswordChangeResult): string {
+  return `Atuin password changed on ${result.server} (${result.protocol})`;
+}
+
+async function runAtuinPassword(
+  ctx: ExtensionCommandContext,
+  dependencies: AtuinAccountExtensionDependencies,
+): Promise<void> {
+  if (!ctx.hasUI) {
+    ctx.ui.notify(
+      `/${PASSWORD_COMMAND_NAME} requires an interactive session`,
+      "error",
+    );
+    return;
+  }
+  try {
+    const backend = readConfiguredBackend(ctx, dependencies);
+    const deps = (dependencies.createLoginDeps ?? createNodeLoginDeps)({
+      prompts: createUiLoginPrompts(ctx),
+      inspectState: accountStateInspector(ctx, dependencies, backend),
+      overrides: {
+        ...(ctx.signal !== undefined ? { cancelSignal: ctx.signal } : {}),
+      },
+    });
+    const result = await (dependencies.runPasswordChange ?? runPasswordChange)(
+      deps,
+    );
+    ctx.ui.notify(passwordResultMessage(result), "info");
+  } catch (error) {
+    notifyAccountError(ctx, error, "Atuin password change failed");
+  }
+}
+
 async function runAtuinLogoutCommand(
   ctx: ExtensionCommandContext,
   dependencies: AtuinAccountExtensionDependencies,
@@ -752,6 +793,14 @@ export default function piAtuinAccount(
       "Register a new account on an Atuin sync server (legacy; optional server URL argument)",
     handler: async (args, ctx) => {
       await runAtuinRegister(args, ctx, dependencies);
+    },
+  });
+
+  pi.registerCommand(PASSWORD_COMMAND_NAME, {
+    description:
+      "Change the Atuin account password (current + new password; a two-factor code is requested when the account requires it)",
+    handler: async (_args, ctx) => {
+      await runAtuinPassword(ctx, dependencies);
     },
   });
 

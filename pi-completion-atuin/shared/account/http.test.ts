@@ -250,6 +250,106 @@ describe("createLegacySyncClient.register", () => {
   });
 });
 
+describe("createLegacySyncClient.changePassword", () => {
+  it("PATCHes {address}/account/password with Token auth and no totp_code", async () => {
+    const { fetch, calls } = fetchReturning(jsonResponse(200, {}));
+    const client = createLegacySyncClient({
+      syncAddress: "https://sync.example.com/atuin/",
+      fetch,
+    });
+    await expect(
+      client.changePassword("sess-1", {
+        currentPassword: "old-pw",
+        newPassword: "new-pw",
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(calls).toHaveLength(1);
+    const call = calls[0]!;
+    expect(call.url).toBe("https://sync.example.com/atuin/account/password");
+    const init = call.init as {
+      method: string;
+      headers: Record<string, string>;
+      body: string;
+    };
+    expect(init.method).toBe("PATCH");
+    expect(init.headers["authorization"]).toBe("Token sess-1");
+    expect(init.headers["content-type"]).toBe("application/json");
+    expect(init.headers["atuin-version"]).toBe("18.30.0");
+    const body = JSON.parse(init.body) as Record<string, unknown>;
+    expect(body).toEqual({
+      current_password: "old-pw",
+      new_password: "new-pw",
+    });
+    // Legacy servers have no TOTP support — the field is never sent.
+    expect(body).not.toHaveProperty("totp_code");
+  });
+
+  it("maps 401 to a wrong-current-password auth failure", async () => {
+    const { fetch } = fetchReturning(jsonResponse(401, {}));
+    const client = createLegacySyncClient({
+      syncAddress: "https://sync.example.com",
+      fetch,
+    });
+    await expect(
+      client.changePassword("sess-1", {
+        currentPassword: "wrong",
+        newPassword: "new",
+      }),
+    ).rejects.toMatchObject({
+      code: "account.auth-failed",
+      message: expect.stringContaining("current password is incorrect"),
+    });
+  });
+
+  it("maps 403 to invalid login details", async () => {
+    const { fetch } = fetchReturning(jsonResponse(403, {}));
+    const client = createLegacySyncClient({
+      syncAddress: "https://sync.example.com",
+      fetch,
+    });
+    await expect(
+      client.changePassword("sess-1", {
+        currentPassword: "old",
+        newPassword: "new",
+      }),
+    ).rejects.toMatchObject({
+      code: "account.auth-failed",
+      message: expect.stringContaining("invalid login details"),
+    });
+  });
+
+  it("maps other statuses to an HTTP error", async () => {
+    const { fetch } = fetchReturning(jsonResponse(500, {}));
+    const client = createLegacySyncClient({
+      syncAddress: "https://sync.example.com",
+      fetch,
+    });
+    await expect(
+      client.changePassword("sess-1", {
+        currentPassword: "old",
+        newPassword: "new",
+      }),
+    ).rejects.toMatchObject({ code: "account.http" });
+  });
+
+  it("wraps transport failures as account.http", async () => {
+    const failing: HttpFetch = async () => {
+      throw new Error("connection reset");
+    };
+    const client = createLegacySyncClient({
+      syncAddress: "https://sync.example.com",
+      fetch: failing,
+    });
+    await expect(
+      client.changePassword("sess-1", {
+        currentPassword: "old",
+        newPassword: "new",
+      }),
+    ).rejects.toMatchObject({ code: "account.http" });
+  });
+});
+
 describe("recordStatus / recordNext", () => {
   it("sends the session token as `Authorization: Token <t>`", async () => {
     const { fetch, calls } = fetchReturning(jsonResponse(200, { hosts: {} }));

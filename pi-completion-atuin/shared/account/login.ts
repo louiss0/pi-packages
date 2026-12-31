@@ -170,7 +170,7 @@ export function cancelled(): AtuinAccountError {
   return accountError("account.cancelled", "login cancelled");
 }
 
-function normalizeSyncAddress(raw: string): string | undefined {
+export function normalizeSyncAddress(raw: string): string | undefined {
   try {
     const url = new URL(raw.trim());
     if (url.protocol !== "http:" && url.protocol !== "https:") {
