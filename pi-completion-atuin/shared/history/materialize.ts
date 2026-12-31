@@ -25,6 +25,7 @@ import { decryptSync, recordImplicitAssertion } from "../crypto/envelope";
 import type { AtuinKey } from "../crypto/key";
 import type { RecordsStore, StoredRecord } from "../records/store";
 import type { MetaDb } from "../state/meta";
+import { uuidHyphenated } from "../uuid";
 import {
   decodeHistoryRecord,
   HISTORY_RECORD_TAG,
@@ -161,7 +162,10 @@ export interface HistoryMaterializerDeps {
 export interface MaterializeResult {
   /** Records applied to plaintext (creates inserted, deletes removed). */
   applied: number;
-  /** Records skipped: missing, non-history, undecodable, or wrong version. */
+  /**
+   * Records not applied: missing, non-history, undecodable, wrong version,
+   * or a create superseded by a tombstone in the same applied set.
+   */
   skipped: number;
 }
 
@@ -326,7 +330,27 @@ export function createHistoryMaterializer(
       processed.push(id);
     }
 
-    for (const chunk of chunkEntries(entries)) {
+    // Within one applied set a tombstone supersedes any create for the same
+    // history id regardless of application order: cross-host `(host, idx)`
+    // ordering is not causal, so a delete record can legitimately apply
+    // BEFORE the create it supersedes — without this, the create chunk
+    // would resurrect a row the tombstone already removed (#64).
+    const normalizeId = (value: string): string =>
+      uuidHyphenated(value)?.replaceAll("-", "").toLowerCase() ??
+      value.toLowerCase();
+    const tombstoned = new Set<string>();
+    for (const entry of entries) {
+      if (entry.kind === "delete") tombstoned.add(normalizeId(entry.historyId));
+    }
+    const effective = entries.filter(
+      (entry) =>
+        entry.kind === "delete" || !tombstoned.has(normalizeId(entry.row.id)),
+    );
+    // Creates suppressed by a same-batch tombstone count as skipped —
+    // processed (pending removal below) but deliberately not materialized.
+    skipped += entries.length - effective.length;
+
+    for (const chunk of chunkEntries(effective)) {
       applyChunk(deps, chunk);
       applied += chunk.length;
     }

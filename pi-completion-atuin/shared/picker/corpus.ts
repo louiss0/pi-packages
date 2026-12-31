@@ -153,3 +153,25 @@ export async function buildPickerCorpus(
   }
   return { rows, byId, ids };
 }
+
+/**
+ * Remove one row from a loaded corpus — the picker-side half of a committed
+ * delete (#64). Reassigns `ids`/`rows`/`byId` rather than mutating in place
+ * so callers holding the previous collections (e.g. a `Picker`'s item
+ * list) are unaffected; the fzf searcher reads `corpus.ids`/`corpus.byId`
+ * lazily per call and its stale index entries are filtered out by
+ * `matchPickerRows`' item intersection either way. Returns false when the
+ * id is not in the corpus.
+ */
+export function removePickerCorpusRow(
+  corpus: PickerCorpus,
+  id: string,
+): boolean {
+  if (!corpus.ids.includes(id)) return false;
+  corpus.ids = corpus.ids.filter((rowId) => rowId !== id);
+  corpus.rows = corpus.rows.filter((row) => row.id !== id);
+  const byId = new Map(corpus.byId);
+  byId.delete(id);
+  corpus.byId = byId;
+  return true;
+}

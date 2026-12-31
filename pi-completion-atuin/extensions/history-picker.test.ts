@@ -3,6 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import type { CompletionServiceDeps } from "../shared/completion/service";
+import type {
+  HistoryDeleteOutcome,
+  HistoryDeleter,
+} from "../shared/history/delete";
 import type { HistoryEntry } from "../shared/history/types";
 import type { PickerCorpus } from "../shared/picker/corpus";
 import { buildPickerRow } from "../shared/picker/rows";
@@ -10,8 +14,12 @@ import type { PickerService, PickerSession } from "../shared/picker/service";
 import { makeExtensionApi } from "../test/pi-mock";
 import piAtuinHistory from "./atuin-history";
 import {
+  AtuinHistoryPicker,
   createAtuinHistoryPickerController,
   type AtuinHistoryPickerDependencies,
+  type AtuinPickerActions,
+  type AtuinPickerTheme,
+  type AtuinPickerTui,
 } from "./history-picker";
 
 const NOW_NS = 1_700_000_000_000_000_000_000n;
@@ -44,6 +52,53 @@ function fakeSession(command = "git status"): PickerSession {
     homeDir: "/home/u",
     nowNs: NOW_NS,
   };
+}
+
+/** Multi-row session for delete-chord tests (ids are opaque strings). */
+function fakeSessionRows(ids: string[]): PickerSession {
+  const rows = ids.map((id, i) =>
+    buildPickerRow(
+      entry({ id, command: `cmd-${id}`, timestampNs: NOW_NS - BigInt(i) }),
+      { host: "testhost" },
+    ),
+  );
+  const corpus: PickerCorpus = {
+    rows,
+    byId: new Map(rows.map((row) => [row.id, row])),
+    ids: [...ids],
+  };
+  return {
+    corpus,
+    searcher: { find: async () => [...corpus.ids] },
+    homeDir: "/home/u",
+    nowNs: NOW_NS,
+  };
+}
+
+const PICKER_THEME: AtuinPickerTheme = {
+  bold: (text) => text,
+  fg: (_color, text) => text,
+};
+
+const PICKER_TUI: AtuinPickerTui = { requestRender: () => undefined };
+
+/** Raw terminal bytes for the chord keys (real `matchesKey` input). */
+const CTRL_A = "\x01";
+const ESCAPE = "\x1b";
+
+function makePicker(
+  session: PickerSession,
+  actions?: AtuinPickerActions,
+): { picker: AtuinHistoryPicker; done: ReturnType<typeof vi.fn> } {
+  const done = vi.fn();
+  const picker = new AtuinHistoryPicker(
+    session,
+    PICKER_THEME,
+    PICKER_TUI,
+    done,
+    actions,
+  );
+  return { picker, done };
 }
 
 function fakeService(
@@ -263,6 +318,262 @@ describe("createAtuinHistoryPickerController", () => {
     sessionAbort.abort();
     expect(scanSignal!.aborted).toBe(true);
     await expect(pending).resolves.toBeUndefined();
+  });
+});
+
+describe("AtuinHistoryPicker delete chord (ctrl+a d)", () => {
+  it("deletes exactly the highlighted row and drops it from items + corpus", () => {
+    const session = fakeSessionRows(["row-a", "row-b", "row-c"]);
+    const deleteEntry = vi.fn(() => true);
+    const { picker } = makePicker(session, { deleteEntry });
+
+    picker.handleInput(CTRL_A);
+    picker.handleInput("d");
+
+    expect(deleteEntry).toHaveBeenCalledTimes(1);
+    expect(deleteEntry).toHaveBeenCalledWith("row-a");
+    // Exactly one row removed — the other two remain, order preserved.
+    expect(session.corpus.ids).toEqual(["row-b", "row-c"]);
+    expect(session.corpus.byId.has("row-a")).toBe(false);
+    expect(picker.value).toBe("row-b");
+  });
+
+  it("'d' without the chord only filters — nothing is deleted", () => {
+    const session = fakeSessionRows(["row-a"]);
+    const deleteEntry = vi.fn(() => true);
+    const { picker } = makePicker(session, { deleteEntry });
+
+    picker.handleInput("d");
+
+    expect(deleteEntry).not.toHaveBeenCalled();
+    expect(session.corpus.ids).toEqual(["row-a"]);
+    // The key reached the filter, not the chord: selection is pending
+    // until the async matcher resolves.
+    expect(picker.value).toBe("");
+  });
+
+  it("ctrl+a then a non-d key disarms without deleting", () => {
+    const session = fakeSessionRows(["row-a", "row-b"]);
+    const deleteEntry = vi.fn(() => true);
+    const { picker } = makePicker(session, { deleteEntry });
+
+    picker.handleInput(CTRL_A);
+    picker.handleInput("x");
+    picker.handleInput("d");
+
+    expect(deleteEntry).not.toHaveBeenCalled();
+    expect(session.corpus.ids).toEqual(["row-a", "row-b"]);
+  });
+
+  it("a failed delete keeps the row in the picker and corpus", () => {
+    const session = fakeSessionRows(["row-a", "row-b"]);
+    const deleteEntry = vi.fn(() => false);
+    const { picker } = makePicker(session, { deleteEntry });
+
+    picker.handleInput(CTRL_A);
+    picker.handleInput("d");
+
+    expect(deleteEntry).toHaveBeenCalledWith("row-a");
+    expect(session.corpus.ids).toEqual(["row-a", "row-b"]);
+    expect(picker.value).toBe("row-a");
+  });
+
+  it("is inert when no deleteEntry action is provided", () => {
+    const session = fakeSessionRows(["row-a"]);
+    const { picker } = makePicker(session);
+
+    picker.handleInput(CTRL_A);
+    picker.handleInput("d");
+
+    expect(session.corpus.ids).toEqual(["row-a"]);
+    // Without actions every key falls through to the built-in handling —
+    // "d" becomes filter text and selection is pending the matcher.
+    expect(picker.value).toBe("");
+  });
+
+  it("supports repeated chords — each deletes the then-highlighted row", () => {
+    const session = fakeSessionRows(["row-a", "row-b"]);
+    const deleteEntry = vi.fn(() => true);
+    const { picker } = makePicker(session, { deleteEntry });
+
+    picker.handleInput(CTRL_A);
+    picker.handleInput("d");
+    picker.handleInput(CTRL_A);
+    picker.handleInput("d");
+
+    expect(deleteEntry).toHaveBeenNthCalledWith(1, "row-a");
+    expect(deleteEntry).toHaveBeenNthCalledWith(2, "row-b");
+    expect(session.corpus.ids).toEqual([]);
+    expect(session.corpus.byId.size).toBe(0);
+  });
+});
+
+type CustomPickerFactory = (
+  tui: AtuinPickerTui,
+  theme: AtuinPickerTheme,
+  keybindings: unknown,
+  done: (value: string | null) => void,
+) => AtuinHistoryPicker;
+
+/**
+ * Replace `ctx.ui.custom` with a driver that instantiates the REAL picker
+ * factory `presentAtuinHistoryPicker` supplies, feeds it `keys`, and lets
+ * the picker's own escape handling resolve the overlay promise.
+ */
+function driveRealPicker(
+  ctx: ExtensionContext & { ui: MockUi },
+  keys: readonly string[],
+): void {
+  ctx.ui.custom = vi.fn((factory: unknown, _options: unknown) => {
+    return new Promise<string | null>((resolve) => {
+      const makePicker = factory as CustomPickerFactory;
+      const picker = makePicker(PICKER_TUI, PICKER_THEME, undefined, resolve);
+      for (const key of keys) picker.handleInput(key);
+    });
+  }) as unknown as typeof ctx.ui.custom;
+}
+
+function fakeDeleter(
+  outcome: HistoryDeleteOutcome,
+): HistoryDeleter & { deleteEntry: ReturnType<typeof vi.fn> } {
+  return {
+    status: "ready",
+    deleteEntry: vi.fn(() => outcome),
+    close: vi.fn(),
+  };
+}
+
+describe("picker delete wiring (controller → deleter)", () => {
+  it("ctrl+a d deletes via the deleter, notifies, and drops the corpus row", async () => {
+    const session = fakeSession();
+    const deleter = fakeDeleter({ status: "deleted" });
+    const ctx = makeCtx("");
+    driveRealPicker(ctx, [CTRL_A, "d", ESCAPE]);
+    const controller = createAtuinHistoryPickerController(
+      makeDeps({
+        createService: () => fakeService(session),
+        createDeleter: () => deleter,
+      }),
+    );
+
+    await controller.open(ctx);
+
+    expect(deleter.deleteEntry).toHaveBeenCalledWith("e1");
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("deleted"),
+      "info",
+    );
+    expect(session.corpus.ids).toEqual([]);
+    expect(session.corpus.byId.size).toBe(0);
+  });
+
+  it("a blocked outcome warns visibly and keeps the row", async () => {
+    const session = fakeSession();
+    const deleter = fakeDeleter({
+      status: "blocked",
+      detail: "Atuin daemon (pid 9) is running",
+    });
+    const ctx = makeCtx("");
+    driveRealPicker(ctx, [CTRL_A, "d", ESCAPE]);
+    const controller = createAtuinHistoryPickerController(
+      makeDeps({
+        createService: () => fakeService(session),
+        createDeleter: () => deleter,
+      }),
+    );
+
+    await controller.open(ctx);
+
+    expect(deleter.deleteEntry).toHaveBeenCalledWith("e1");
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("daemon"),
+      "warning",
+    );
+    expect(session.corpus.ids).toEqual(["e1"]);
+  });
+
+  it("an unavailable outcome warns without deleting", async () => {
+    const session = fakeSession();
+    const deleter = fakeDeleter({
+      status: "unavailable",
+      detail: "history deletion unavailable — no Atuin session",
+    });
+    const ctx = makeCtx("");
+    driveRealPicker(ctx, [CTRL_A, "d", ESCAPE]);
+    const controller = createAtuinHistoryPickerController(
+      makeDeps({
+        createService: () => fakeService(session),
+        createDeleter: () => deleter,
+      }),
+    );
+
+    await controller.open(ctx);
+
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("unavailable"),
+      "warning",
+    );
+    expect(session.corpus.ids).toEqual(["e1"]);
+  });
+
+  it("a failed outcome reports an error and keeps the row", async () => {
+    const session = fakeSession();
+    const deleter = fakeDeleter({
+      status: "failed",
+      detail: "records.db is locked",
+    });
+    const ctx = makeCtx("");
+    driveRealPicker(ctx, [CTRL_A, "d", ESCAPE]);
+    const controller = createAtuinHistoryPickerController(
+      makeDeps({
+        createService: () => fakeService(session),
+        createDeleter: () => deleter,
+      }),
+    );
+
+    await controller.open(ctx);
+
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("failed to delete"),
+      "error",
+    );
+    expect(session.corpus.ids).toEqual(["e1"]);
+  });
+
+  it("creates the deleter lazily — only when the chord fires", async () => {
+    const session = fakeSession();
+    const deleter = fakeDeleter({ status: "deleted" });
+    const createDeleter = vi.fn(() => deleter);
+    const ctx = makeCtx("");
+    // Open and dismiss the picker without ever pressing the chord.
+    driveRealPicker(ctx, [ESCAPE]);
+    const controller = createAtuinHistoryPickerController(
+      makeDeps({
+        createService: () => fakeService(session),
+        createDeleter,
+      }),
+    );
+
+    await controller.open(ctx);
+    expect(createDeleter).not.toHaveBeenCalled();
+  });
+
+  it("closes the deleter together with the picker service", async () => {
+    const session = fakeSession();
+    const deleter = fakeDeleter({ status: "deleted" });
+    const ctx = makeCtx("");
+    driveRealPicker(ctx, [CTRL_A, "d", ESCAPE]);
+    const controller = createAtuinHistoryPickerController(
+      makeDeps({
+        createService: () => fakeService(session),
+        createDeleter: () => deleter,
+      }),
+    );
+
+    await controller.open(ctx);
+    expect(deleter.deleteEntry).toHaveBeenCalled();
+    controller.close();
+    expect(deleter.close).toHaveBeenCalledOnce();
   });
 });
 
