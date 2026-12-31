@@ -49,13 +49,14 @@ interface MockUi {
   notify: ReturnType<typeof vi.fn>;
 }
 
-function makeCtx() {
+function makeCtx(mode: ExtensionContext["mode"] = "tui") {
   const ui: MockUi = {
     addAutocompleteProvider: vi.fn(),
     notify: vi.fn(),
   };
   return {
     cwd: "/work/project",
+    mode,
     ui,
   } as unknown as ExtensionContext & { ui: MockUi };
 }
@@ -174,6 +175,42 @@ describe("piAtuinCompletion", () => {
       expect.stringContaining("bogus-mode"),
       "warning",
     );
+  });
+
+  it("routes the filter warning to stderr in headless modes", () => {
+    const { pi, handlers } = makePi();
+    const stderrSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    piAtuinCompletion(pi, {
+      readSetting: () => undefined,
+      createDeps: () => ({}) as CompletionServiceDeps,
+      createService: () => makeService({ ignoredFilterModes: ["bogus-mode"] }),
+    });
+    const ctx = makeCtx("print");
+    startSession(pi, handlers, ctx);
+    // print/json stdout is the machine-readable event stream and rpc
+    // stdout is the protocol stream — ui.notify must stay untouched.
+    expect(ctx.ui.notify).not.toHaveBeenCalled();
+    expect(stderrSpy).toHaveBeenCalledWith(
+      expect.stringContaining("bogus-mode"),
+    );
+  });
+
+  it("closes the previous session's service on a repeated session_start", () => {
+    const { pi, handlers } = makePi();
+    const first = makeService();
+    const second = makeService();
+    const services = [first, second];
+    piAtuinCompletion(pi, {
+      readSetting: () => undefined,
+      createDeps: () => ({}) as CompletionServiceDeps,
+      createService: () => services.shift()!,
+    });
+    startSession(pi, handlers, makeCtx());
+    startSession(pi, handlers, makeCtx());
+    expect(first.close).toHaveBeenCalledOnce();
+    expect(second.close).not.toHaveBeenCalled();
   });
 
   it("closes the service on session_shutdown", () => {

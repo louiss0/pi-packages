@@ -276,9 +276,22 @@ export function createHistoryRecorder(
   const { deps } = input;
   const shellName = input.shellName ?? "bash";
 
+  /**
+   * Warning delivery is best-effort: a throwing `notify` sink (e.g. a UI
+   * bridge that fails in a headless run) must never break recording or the
+   * shell execution it observes.
+   */
+  function safeNotify(message: string, level: RecorderNotifyLevel): void {
+    try {
+      deps.notify(message, level);
+    } catch {
+      /* notice sinks are best-effort */
+    }
+  }
+
   const disabled = (detail: string, warn: boolean): HistoryRecorder => {
     if (warn) {
-      deps.notify(
+      safeNotify(
         `${EXTENSION_NAME}: history recording disabled — ${detail}`,
         "warning",
       );
@@ -410,7 +423,7 @@ export function createHistoryRecorder(
   };
 
   function warnDrop(reason: HistoryDropReason | null): void {
-    deps.notify(
+    safeNotify(
       `${EXTENSION_NAME}: command not recorded — filtered${
         reason !== null ? ` (${reason})` : ""
       }`,
@@ -421,7 +434,7 @@ export function createHistoryRecorder(
   function warnError(detail: string): void {
     // Details never include command text — the pipeline only handles
     // encoded records, store rows, and config paths.
-    deps.notify(
+    safeNotify(
       `${EXTENSION_NAME}: failed to record command history: ${detail}`,
       "warning",
     );
@@ -591,6 +604,16 @@ export function createHistoryRecorder(
     reporter: AgentNoticeReporter,
   ): void {
     if (closed) return;
+    // A throwing reporter (e.g. the agent recorder's aggregation sink or a
+    // failing UI bridge) is a notice-delivery failure, not a recording
+    // failure — swallow it so the exec path stays fail-open.
+    const safeReporter: AgentNoticeReporter = (notice) => {
+      try {
+        reporter(notice);
+      } catch {
+        /* notice sinks are best-effort */
+      }
+    };
     try {
       const exit = exec.exitCode ?? UNKNOWN_EXIT;
       const evaluation = filter.evaluate({
@@ -599,7 +622,7 @@ export function createHistoryRecorder(
         exit,
       });
       if (!evaluation.store || evaluation.command === null) {
-        reporter({ kind: "filtered", reason: evaluation.reason });
+        safeReporter({ kind: "filtered", reason: evaluation.reason });
         return;
       }
 
@@ -645,7 +668,7 @@ export function createHistoryRecorder(
         authorKind: fields.authorKind,
       });
     } catch (error) {
-      reporter({ kind: "error", detail: errorMessage(error) });
+      safeReporter({ kind: "error", detail: errorMessage(error) });
     }
   }
 

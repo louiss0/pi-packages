@@ -544,3 +544,227 @@ describe("createHistoryRecorder — agent execution recording", () => {
     expect(historyRows()).toHaveLength(0);
   });
 });
+
+describe("createHistoryRecorder — fail-open under a broken notify sink", () => {
+  const throwingNotify = (): HistoryRecorderDeps["notify"] => () => {
+    throw new Error("notify sink exploded");
+  };
+
+  it("still resolves exec when a filtered command's warning cannot be delivered", async () => {
+    makeLoggedInHome();
+    const recorder = makeRecorder({ notify: throwingNotify() });
+    expect(recorder.status).toBe("ready");
+
+    const { ops } = makeOps(0);
+    // Leading space → filtered → the notice sink throws. Recording must
+    // stay fail-open: the shell result is returned untouched.
+    const result = await recorder
+      .wrapExec(ops, " ls", dir)
+      .exec(" ls", dir, EXEC_OPTIONS);
+    expect(result.exitCode).toBe(0);
+    expect(historyRows()).toHaveLength(0);
+    expect(storeRows()).toHaveLength(0);
+  });
+
+  it("still resolves exec when the record write AND the notify sink fail", async () => {
+    makeLoggedInHome();
+    const deps = makeDeps({ notify: throwingNotify() });
+    const realOpen = deps.openDatabase;
+    deps.openDatabase = (path) => {
+      if (path.endsWith("records.db")) throw new Error("disk on fire");
+      return realOpen(path);
+    };
+    const recorder = createHistoryRecorder({ deps });
+    recorders.push(recorder);
+    expect(recorder.status).toBe("ready");
+
+    const { ops } = makeOps(0);
+    const result = await recorder
+      .wrapExec(ops, "ls", dir)
+      .exec("ls", dir, EXEC_OPTIONS);
+    expect(result.exitCode).toBe(0);
+  });
+
+  it("surfaces the original abort error, not the notify failure", async () => {
+    makeLoggedInHome();
+    const deps = makeDeps({ notify: throwingNotify() });
+    const realOpen = deps.openDatabase;
+    deps.openDatabase = (path) => {
+      if (path.endsWith("records.db")) throw new Error("disk on fire");
+      return realOpen(path);
+    };
+    const recorder = createHistoryRecorder({ deps });
+    recorders.push(recorder);
+
+    const controller = new AbortController();
+    const ops: ShellExecOperations = {
+      exec: async () => {
+        controller.abort();
+        throw new Error("aborted");
+      },
+    };
+    await expect(
+      recorder.wrapExec(ops, "sleep 100", dir).exec("sleep 100", dir, {
+        onData: () => undefined,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("aborted");
+  });
+
+  it("does not throw from recordAgentExecution when the reporter throws", () => {
+    makeLoggedInHome();
+    const recorder = makeRecorder();
+    expect(() =>
+      recorder.recordAgentExecution(
+        {
+          command: " ls",
+          cwd: dir,
+          shell: "bash",
+          timestampNs: START_NS,
+          durationNs: STEP_NS,
+          exitCode: 0,
+        },
+        () => {
+          throw new Error("reporter exploded");
+        },
+      ),
+    ).not.toThrow();
+  });
+});
+
+describe("createHistoryRecorder — startup purity", () => {
+  it("performs no writes before the first recordable command", () => {
+    makeLoggedInHome();
+    const recorder = makeRecorder();
+    expect(recorder.status).toBe("ready");
+
+    // Session start resolves gates only: no history.db/records.db stores,
+    // no backup directory, and no meta.db host_id mutation.
+    expect(existsSync(join(dataDir, "history.db"))).toBe(false);
+    expect(existsSync(join(dataDir, "records.db"))).toBe(false);
+    expect(existsSync(join(dataDir, BACKUP_DIR_NAME))).toBe(false);
+    const meta = openMetaStore(join(dataDir, "meta.db"), createNodeMetaDeps());
+    try {
+      expect(meta.get("host_id")).toBeUndefined();
+    } finally {
+      meta.close();
+    }
+
+    recorder.close();
+    expect(existsSync(join(dataDir, "history.db"))).toBe(false);
+    expect(existsSync(join(dataDir, "records.db"))).toBe(false);
+    expect(existsSync(join(dataDir, BACKUP_DIR_NAME))).toBe(false);
+  });
+});
+
+describe("createHistoryRecorder — concurrent recording order", () => {
+  it("appends agent executions in event order with observed start times", () => {
+    makeLoggedInHome();
+    const recorder = makeRecorder();
+
+    // Parallel tool calls finish out of timestamp order; the series idx
+    // must follow record (completion/event) order while history rows keep
+    // each command's observed start timestamp.
+    const base = START_NS;
+    recorder.recordAgentExecution({
+      command: "cmd-a",
+      cwd: dir,
+      shell: "bash",
+      timestampNs: base,
+      durationNs: 5n,
+      exitCode: 0,
+    });
+    recorder.recordAgentExecution({
+      command: "cmd-b",
+      cwd: dir,
+      shell: "bash",
+      timestampNs: base - 50n,
+      durationNs: 5n,
+      exitCode: 1,
+    });
+    recorder.recordAgentExecution({
+      command: "cmd-c",
+      cwd: dir,
+      shell: "powershell",
+      timestampNs: base + 50n,
+      durationNs: 5n,
+      exitCode: 0,
+    });
+
+    const stores = storeRows();
+    expect(stores.map((row) => row["idx"])).toEqual([0n, 1n, 2n]);
+    // Every execution appended exactly once; store timestamps are each
+    // record's own end time (start + duration).
+    const stamps = stores
+      .map((row) => BigInt(row["timestamp"] as bigint))
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    expect(stamps).toEqual([base - 45n, base + 5n, base + 55n]);
+
+    // Plaintext projection keeps each command's own start timestamp.
+    const rows = historyRows();
+    expect(rows.map((row) => row["command"])).toEqual([
+      "cmd-b",
+      "cmd-a",
+      "cmd-c",
+    ]);
+    expect(BigInt(rows[0]!["timestamp"] as bigint)).toBe(base - 50n);
+    expect(BigInt(rows[1]!["timestamp"] as bigint)).toBe(base);
+    expect(BigInt(rows[2]!["timestamp"] as bigint)).toBe(base + 50n);
+    expect(rows[1]!["author"]).toBe("pi");
+    expect(rows[2]!["shell"]).toBe("powershell");
+  });
+
+  it("orders user records by completion when parallel execs finish out of order", async () => {
+    makeLoggedInHome();
+    const recorder = makeRecorder();
+
+    const pending: {
+      command: string;
+      resolve: (result: { exitCode: number | null }) => void;
+    }[] = [];
+    const pendingOps = (): ShellExecOperations => ({
+      exec: (command) =>
+        new Promise((resolve) => {
+          now += STEP_NS;
+          pending.push({ command, resolve });
+        }),
+    });
+
+    const execA = recorder
+      .wrapExec(pendingOps(), "cmd-a", dir)
+      .exec("cmd-a", dir, EXEC_OPTIONS);
+    const execB = recorder
+      .wrapExec(pendingOps(), "cmd-b", dir)
+      .exec("cmd-b", dir, EXEC_OPTIONS);
+
+    // B started second but finishes first → it claims idx 0.
+    now += STEP_NS;
+    pending[1]!.resolve({ exitCode: 0 });
+    await execB;
+    now += STEP_NS;
+    pending[0]!.resolve({ exitCode: 0 });
+    await execA;
+
+    const stores = storeRows();
+    expect(stores.map((row) => row["idx"])).toEqual([0n, 1n]);
+    // Append timestamps follow completion order: B's endedAt < A's.
+    expect(
+      BigInt(stores[0]!["timestamp"] as bigint) <
+        BigInt(stores[1]!["timestamp"] as bigint),
+    ).toBe(true);
+
+    const rows = historyRows();
+    expect(rows.map((row) => row["command"]).sort()).toEqual([
+      "cmd-a",
+      "cmd-b",
+    ]);
+    // Each row kept its own observed start time (call order), not finish order.
+    const byCommand = new Map(rows.map((row) => [row["command"], row]));
+    expect(BigInt(byCommand.get("cmd-a")!["timestamp"] as bigint)).toBe(
+      START_NS,
+    );
+    expect(BigInt(byCommand.get("cmd-b")!["timestamp"] as bigint)).toBe(
+      START_NS + STEP_NS,
+    );
+  });
+});

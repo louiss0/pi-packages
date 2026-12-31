@@ -22,6 +22,7 @@ import {
   createAtuinHistoryPickerController,
   type AtuinHistoryPickerDependencies,
 } from "./history-picker";
+import { createSessionNotifier } from "./session-notify";
 
 /** DI seam so entrypoint tests never touch the host or the filesystem. */
 export interface AtuinHistoryExtensionDependencies {
@@ -62,7 +63,8 @@ interface ActiveSession {
  *
  * Recording is fully transparent and fail-open — filter drops and store
  * errors surface as redacted warnings (immediate for user commands, one
- * aggregated warning per agent run, interactive mode only) and never touch
+ * aggregated warning per agent run; `ui.notify` interactively, stderr in
+ * headless modes so stdout stays machine-readable) and never touch
  * command or tool execution.
  */
 export default function piAtuinHistory(
@@ -88,9 +90,20 @@ export default function piAtuinHistory(
   let active: ActiveSession | undefined;
 
   pi.on("session_start", (_event, ctx) => {
+    // A rebind or session switch can start a new session without an
+    // intervening session_shutdown — release the previous session's
+    // handles before replacing it so meta/record stores never leak.
+    active?.agent.close();
+    active?.recorder.close();
+    active = undefined;
+
+    // One notifier for both warning surfaces: interactive mode gets
+    // ui.notify; headless modes (print/json/rpc) get stderr so machine-
+    // readable stdout stays clean.
+    const notify = createSessionNotifier(ctx);
     const deps = (dependencies.createDeps ?? createNodeHistoryRecorderDeps)({
       cwd: ctx.cwd,
-      notify: (message, level) => ctx.ui.notify(message, level),
+      notify,
     });
     const recorder = (dependencies.createRecorder ?? createHistoryRecorder)({
       deps,
@@ -103,14 +116,7 @@ export default function piAtuinHistory(
     )({
       recorder,
       nowNs: deps.nowNs,
-      notify: (message, level) => {
-        // Interactive-only warnings: print/json headless output is a
-        // no-op UI anyway, and RPC notify would contaminate the protocol
-        // stream — gate on the interactive mode explicitly.
-        if (ctx.mode === "tui") {
-          ctx.ui.notify(message, level);
-        }
-      },
+      notify,
     });
     active = { recorder, operations, agent };
   });

@@ -25,6 +25,7 @@ import {
   type RawCompletionSettings,
 } from "../shared/settings";
 import { EXTENSION_NAME } from "../shared/state/types";
+import { createSessionNotifier } from "./session-notify";
 
 const COMPLETION_DEFAULTS = DEFAULT_ATUIN_EXTENSION_SETTINGS.completion;
 
@@ -127,6 +128,18 @@ export default function piAtuinCompletion(
   const openServices = new Set<CompletionService>();
 
   pi.on("session_start", (_event, ctx) => {
+    // A rebind or session switch can start a new session without an
+    // intervening session_shutdown — release the previous session's
+    // services before stacking new ones.
+    for (const service of openServices) {
+      service.close();
+    }
+    openServices.clear();
+
+    // Headless-safe warnings: ui.notify interactively, stderr otherwise —
+    // stdout carries the print/json event stream or the RPC protocol.
+    const notify = createSessionNotifier(ctx);
+
     // The Pi session cwd drives directory/workspace filter scoping and VCS
     // root detection — it is not necessarily the process cwd.
     const deps = (dependencies.createDeps ?? createNodeCompletionDeps)({
@@ -147,7 +160,7 @@ export default function piAtuinCompletion(
     openServices.add(service);
 
     if (service.ignoredFilterModes.length > 0) {
-      ctx.ui.notify(
+      notify(
         `${EXTENSION_NAME}: ignoring unrecognized filter_mode value(s): ` +
           service.ignoredFilterModes.join(", "),
         "warning",
