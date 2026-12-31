@@ -27,10 +27,12 @@ function jsonResponse(
   const lowered = Object.fromEntries(
     Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]),
   );
+  const text = typeof body === "string" ? body : JSON.stringify(body);
   return {
     status,
     headers: { get: (name) => lowered[name.toLowerCase()] ?? null },
-    text: async () => (typeof body === "string" ? body : JSON.stringify(body)),
+    text: async () => text,
+    bytes: async () => new TextEncoder().encode(text),
     ...(url !== undefined ? { url } : {}),
   };
 }
@@ -489,5 +491,94 @@ describe("extra_headers redirect policy", () => {
     expect(statusCall.headers["x-custom"]).toBe("yes");
     expect(statusCall.headers["authorization"]).toBe("Token session-token");
     expect(statusCall.headers["atuin-version"]).toBe("18.30.0");
+  });
+});
+
+describe("downloadPackfile", () => {
+  const MANIFEST_ID = "00000000-0000-7000-8000-0000000000f1";
+  const PACKFILES_URL = `https://sync.example.com/api/v0/packfiles/${MANIFEST_ID}`;
+  const BLOB = new Uint8Array([0x28, 0xb5, 0x2f, 0xfd, 1, 2, 3]);
+
+  function blobResponse(): SyncFetchResponse {
+    return {
+      status: 200,
+      headers: { get: () => null },
+      text: async () => "",
+      bytes: async () => BLOB,
+    };
+  }
+
+  it("fetches the presigned URL with auth, then the blob without it", async () => {
+    const { fetch, calls } = routedFetch({
+      "/api/v0/capabilities": EMPTY_CAPS,
+      [`/api/v0/packfiles/${MANIFEST_ID}`]: () =>
+        okJson({ download_url: "https://files.example.com/blob-1?sig=abc" }),
+    });
+    // The presigned URL lives on another origin — route it too, recording
+    // the call so the header assertions below can inspect it.
+    const wrapped: SyncFetch = async (url, init) => {
+      if (url === "https://files.example.com/blob-1?sig=abc") {
+        calls.push({ url, method: init.method, headers: init.headers });
+        return blobResponse();
+      }
+      return fetch(url, init);
+    };
+    const client = makeClient(wrapped, {
+      extraHeaders: { "x-custom": "yes" },
+    });
+
+    const blob = await client.downloadPackfile(MANIFEST_ID);
+
+    expect([...blob]).toEqual([...BLOB]);
+    const manifestCall = calls.find((c) => c.url === PACKFILES_URL)!;
+    expect(manifestCall.method).toBe("GET");
+    expect(manifestCall.headers["authorization"]).toBe("Token session-token");
+    expect(manifestCall.headers["x-custom"]).toBe("yes");
+    // The presigned fetch carries no Atuin auth or extra headers.
+    const blobCall = calls[calls.length - 1]!;
+    expect(blobCall.url).toBe("https://files.example.com/blob-1?sig=abc");
+    expect(blobCall.headers["authorization"]).toBeUndefined();
+    expect(blobCall.headers["x-custom"]).toBeUndefined();
+  });
+
+  it("surfaces manifest-endpoint failures as remote-request", async () => {
+    const { fetch } = routedFetch({
+      "/api/v0/capabilities": EMPTY_CAPS,
+      [`/api/v0/packfiles/${MANIFEST_ID}`]: () =>
+        jsonResponse(404, { reason: "no such packfile" }),
+    });
+    const client = makeClient(fetch);
+    await expect(client.downloadPackfile(MANIFEST_ID)).rejects.toMatchObject({
+      kind: "remote-request",
+    });
+  });
+
+  it("rejects a malformed download_url", async () => {
+    const { fetch } = routedFetch({
+      "/api/v0/capabilities": EMPTY_CAPS,
+      [`/api/v0/packfiles/${MANIFEST_ID}`]: () => okJson({ download_url: 42 }),
+    });
+    const client = makeClient(fetch);
+    await expect(client.downloadPackfile(MANIFEST_ID)).rejects.toMatchObject({
+      kind: "remote-request",
+    });
+  });
+
+  it("surfaces presigned-fetch failures as remote-request", async () => {
+    const { fetch } = routedFetch({
+      "/api/v0/capabilities": EMPTY_CAPS,
+      [`/api/v0/packfiles/${MANIFEST_ID}`]: () =>
+        okJson({ download_url: "https://files.example.com/missing" }),
+    });
+    const wrapped: SyncFetch = async (url, init) => {
+      if (url === "https://files.example.com/missing") {
+        return jsonResponse(403, "expired");
+      }
+      return fetch(url, init);
+    };
+    const client = makeClient(wrapped);
+    await expect(client.downloadPackfile(MANIFEST_ID)).rejects.toMatchObject({
+      kind: "remote-request",
+    });
   });
 });

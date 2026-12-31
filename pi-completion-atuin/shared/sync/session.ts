@@ -176,8 +176,10 @@ function asLocalStore(error: unknown): SyncError {
 /**
  * Upstream `stored_columns` for a wire record: plaintext tags store their
  * strings as UTF-8 bytes; everything else stores packed `EncryptedBytes`.
+ * Exported for the packfile download hook, which stores unpacked records
+ * through the same conversion.
  */
-function wireRecordToStoreInsert(record: SyncRecord): StoreRecordInsert {
+export function wireRecordToStoreInsert(record: SyncRecord): StoreRecordInsert {
   let data: Uint8Array;
   let cek: Uint8Array;
   if (isPlaintextRecordTag(record.tag)) {

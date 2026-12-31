@@ -16,7 +16,16 @@ import {
   packEncryptedData,
   recordImplicitAssertion,
 } from "../crypto/envelope";
-import { serializeHistoryDeleteRecord } from "../history/record";
+import {
+  serializeHistoryCreateRecord,
+  serializeHistoryDeleteRecord,
+  type HistoryRecordFields,
+} from "../history/record";
+import {
+  buildPackBlob,
+  manifestBody,
+  type BlobRecordFields,
+} from "../../test/packfile-fixtures";
 import {
   createNodeHistoryWriterDeps,
   openHistoryWriteStore,
@@ -73,43 +82,106 @@ interface FakeServer {
   posted: unknown[];
   nextCalls: number;
   statusCalls: number;
+  /** Manifest ids whose blob was fetched through the presigned URL. */
+  blobFetches: string[];
 }
 
 function jsonResponse(
   body: unknown,
   headers: Record<string, string> = {},
 ): SyncFetchResponse {
+  const text = JSON.stringify(body);
   return {
     status: 200,
     headers: { get: (name) => headers[name.toLowerCase()] ?? null },
-    text: () => Promise.resolve(JSON.stringify(body)),
+    text: () => Promise.resolve(text),
+    bytes: () => Promise.resolve(new TextEncoder().encode(text)),
+  };
+}
+
+function bytesResponse(bytes: Uint8Array): SyncFetchResponse {
+  return {
+    status: 200,
+    headers: { get: () => null },
+    text: () => Promise.resolve(""),
+    bytes: () => Promise.resolve(bytes),
   };
 }
 
 /**
  * Remote state: `remoteIdx` maps (host,tag) -> highest served idx and
  * `remoteRecords` the wire JSON served by `/record/next`.
+ * `packfiles` maps a manifest record id to its blob bytes; the
+ * `/api/v0/packfiles/{id}` route answers a presigned URL under `/files/`.
  */
 function fakeServer(remote: {
   status?: Record<string, Record<string, number>>;
   records?: Record<string, unknown>[];
+  capabilities?: Record<string, unknown>;
+  packfiles?: Record<string, Uint8Array>;
 }): FakeServer {
   const state: FakeServer = {
     posted: [],
     nextCalls: 0,
     statusCalls: 0,
+    blobFetches: [],
     fetch: async (url, init) => {
       const u = new URL(url);
       if (u.pathname.endsWith("/api/v0/capabilities")) {
-        return jsonResponse({ version: "1", capabilities: {} });
+        return jsonResponse({
+          version: "1",
+          capabilities: remote.capabilities ?? {},
+        });
+      }
+      const packfileMatch = /\/api\/v0\/packfiles\/([0-9a-f-]+)$/.exec(
+        u.pathname,
+      );
+      if (packfileMatch !== null && init.method === "GET") {
+        const manifestId = packfileMatch[1]!;
+        if (remote.packfiles?.[manifestId] === undefined) {
+          return {
+            status: 404,
+            headers: { get: () => null },
+            text: () => Promise.resolve("no such packfile"),
+            bytes: () => Promise.resolve(new Uint8Array(0)),
+          };
+        }
+        return jsonResponse({
+          download_url: `http://127.0.0.1:9/files/${manifestId}`,
+        });
+      }
+      const blobMatch = /^\/files\/([0-9a-f-]+)$/.exec(u.pathname);
+      if (blobMatch !== null) {
+        const manifestId = blobMatch[1]!;
+        const blob = remote.packfiles?.[manifestId];
+        if (blob === undefined) {
+          return {
+            status: 404,
+            headers: { get: () => null },
+            text: () => Promise.resolve("missing blob"),
+            bytes: () => Promise.resolve(new Uint8Array(0)),
+          };
+        }
+        state.blobFetches.push(manifestId);
+        return bytesResponse(blob);
       }
       if (u.pathname.endsWith("/api/v0/record/next")) {
         state.nextCalls += 1;
         const start = Number(u.searchParams.get("start") ?? "0");
         const count = Number(u.searchParams.get("count") ?? "100");
-        const all = (remote.records ?? []).filter(
-          (r) => Number((r as { idx: number }).idx) >= start,
-        );
+        const host = u.searchParams.get("host");
+        const tag = u.searchParams.get("tag");
+        const all = (remote.records ?? []).filter((r) => {
+          const rec = r as {
+            idx: number;
+            host?: { id?: string };
+            tag?: string;
+          };
+          if (Number(rec.idx) < start) return false;
+          if (host !== null && rec.host?.id !== host) return false;
+          if (tag !== null && rec.tag !== tag) return false;
+          return true;
+        });
         return jsonResponse(all.slice(0, count));
       }
       if (u.pathname.endsWith("/api/v0/record") && init.method === "GET") {
@@ -127,6 +199,7 @@ function fakeServer(remote: {
         status: 404,
         headers: { get: () => null },
         text: () => Promise.resolve("not found"),
+        bytes: () => Promise.resolve(new TextEncoder().encode("not found")),
       };
     },
   };
@@ -363,6 +436,60 @@ describe("SyncService — tombstones end to end", () => {
   });
 });
 
+describe("SyncService — packfile download end to end", () => {
+  it("expands a remote packfile manifest into materialized history", async () => {
+    // Remote: one packfile manifest covering history idx 0..=2 plus its
+    // blob, and two loose history records at idx 3..=4 (mixed fixture).
+    const packed = remotePackedHistory(0, 2);
+    const loose = [3, 4].map((i) => remoteHistoryRecord(i));
+    const server = fakeServer({
+      status: {
+        [REMOTE_HOST]: { packfile: packed.manifest.idx, history: 4 },
+      },
+      capabilities: {
+        "sh.atuin.server/records.packfile": {
+          version: 1,
+          record_count: 100,
+        },
+      },
+      records: [packed.manifestWire, ...loose],
+      packfiles: { [packed.manifestId]: packed.blob },
+    });
+
+    const service = createSyncService(serviceDeps(server));
+    const result = await service.manualSync();
+    expect(result.status, JSON.stringify(result)).toBe("synced");
+
+    // The blob was fetched once, through the presigned URL.
+    expect(server.blobFetches).toEqual([packed.manifestId]);
+
+    // Packed history is materialized: 3 expanded + 2 loose rows.
+    expect(plaintextCount()).toBe(5);
+
+    // 3 expanded ids + 1 manifest id + the loose page (short-page recovery
+    // may repeat tail ids — upstream behaves the same).
+    expect(result.downloaded).toBeGreaterThanOrEqual(6);
+    service.close();
+  });
+
+  it("skips packfile ops entirely without the server capability", async () => {
+    const packed = remotePackedHistory(0, 1);
+    const server = fakeServer({
+      status: { [REMOTE_HOST]: { packfile: packed.manifest.idx } },
+      // No records.packfile capability advertised.
+      records: [packed.manifestWire],
+      packfiles: { [packed.manifestId]: packed.blob },
+    });
+    const service = createSyncService(serviceDeps(server));
+    const result = await service.manualSync();
+    expect(result.status, JSON.stringify(result)).toBe("synced");
+    // The manifest syncs opaquely; the blob is never fetched.
+    expect(server.blobFetches).toEqual([]);
+    expect(plaintextCount()).toBe(0);
+    service.close();
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Remote record builders
 // ---------------------------------------------------------------------------
@@ -399,5 +526,113 @@ function remoteDeleteRecord(): Record<string, unknown> {
       data: encrypted.raw,
       content_encryption_key: encrypted.cek,
     },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Packfile remote builders
+// ---------------------------------------------------------------------------
+
+let packedCounter = 0;
+
+function historyFields(suffix: string): HistoryRecordFields {
+  packedCounter += 1;
+  return {
+    // History ids are simple (hyphen-less) UUIDs upstream.
+    id: `${String(packedCounter).padStart(8, "0")}${"0".repeat(24)}`,
+    timestampNs: 1_700_000_000_000_000_000n + BigInt(packedCounter),
+    durationNs: 1n,
+    exit: 0,
+    command: `packed-cmd-${suffix}`,
+    cwd: "/x",
+    session: "s",
+    cmdOrigin: "h:u",
+    author: "u",
+  };
+}
+
+/** A wire-JSON encrypted history record at `idx` on the remote host. */
+function remoteHistoryRecord(idx: number): Record<string, unknown> {
+  const id = remoteRecordId();
+  const encrypted = encryptSync(
+    serializeHistoryCreateRecord(historyFields(`loose-${idx}`)),
+    KEY,
+    recordImplicitAssertion({
+      id,
+      idx,
+      version: "v2",
+      tag: "history",
+      host: REMOTE_HOST,
+    }),
+  );
+  return {
+    id,
+    idx,
+    host: { id: REMOTE_HOST, name: "" },
+    timestamp: 1_700_000_000_000_000_000,
+    version: "v2",
+    tag: "history",
+    data: {
+      data: encrypted.raw,
+      content_encryption_key: encrypted.cek,
+    },
+  };
+}
+
+/**
+ * A remote packfile manifest covering history `start..=end` plus the blob
+ * the presigned URL serves. The covered records carry real history payloads
+ * so they materialize like loose downloads.
+ */
+function remotePackedHistory(
+  start: number,
+  end: number,
+): {
+  manifestId: string;
+  manifest: { idx: number };
+  manifestWire: Record<string, unknown>;
+  blob: Uint8Array;
+} {
+  const manifestId = remoteRecordId();
+  const blobRecords: BlobRecordFields[] = [];
+  for (let idx = start; idx <= end; idx++) {
+    blobRecords.push({
+      id: remoteRecordId(),
+      idx,
+      hostId: REMOTE_HOST,
+      timestampNs: 1_700_000_000_000_000_000n + BigInt(idx),
+      version: "v2",
+      tag: "history",
+      payload: serializeHistoryCreateRecord(historyFields(`packed-${idx}`)),
+    });
+  }
+  const blob = buildPackBlob(blobRecords, KEY, {
+    id: manifestId,
+    idx: 0,
+    version: "v1",
+    hostId: REMOTE_HOST,
+    tag: "packfile",
+  });
+  return {
+    manifestId,
+    manifest: { idx: 0 },
+    manifestWire: {
+      id: manifestId,
+      idx: 0,
+      host: { id: REMOTE_HOST, name: "" },
+      timestamp: 1_700_000_000_000_000_000,
+      version: "v1",
+      tag: "packfile",
+      data: {
+        data: manifestBody({
+          hostId: REMOTE_HOST,
+          tag: "history",
+          startIdx: start,
+          endIdx: end,
+        }),
+        content_encryption_key: "",
+      },
+    },
+    blob,
   };
 }

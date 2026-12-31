@@ -191,6 +191,10 @@ class FakeSyncServer implements SyncApiClient {
   getServerCapability(name: string): Promise<JsonValue | undefined> {
     return Promise.resolve(this.capabilities[name]);
   }
+
+  downloadPackfile(): Promise<Uint8Array> {
+    return Promise.reject(new Error("no packfile blobs in this fake"));
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -57,6 +57,8 @@ export interface SyncFetchResponse {
   status: number;
   headers: { get(name: string): string | null };
   text(): Promise<string>;
+  /** Raw response bytes — required for binary bodies (packfile blobs). */
+  bytes(): Promise<Uint8Array>;
   /** Final request URL when the transport knows it (error messages). */
   url?: string;
 }
@@ -96,6 +98,12 @@ export interface SyncApiClient {
   records(series: RecordSeriesKey): SyncRecordsEndpoint;
   /** Upstream `Client::post_records` (recursive 2 MiB split included). */
   postRecords(records: SyncRecord[]): Promise<void>;
+  /**
+   * Upstream `Client::download_packfile`: resolve the manifest's presigned
+   * download URL through the authenticated API, then fetch the blob
+   * unauthenticated (S3 rejects presigned requests carrying auth headers).
+   */
+  downloadPackfile(manifestId: string): Promise<Uint8Array>;
   /**
    * Upstream `CapClient::get_server` reduced to the raw advertised value:
    * `undefined` when capabilities were never fetched or the name is absent
@@ -246,6 +254,7 @@ export function createSyncClient(options: SyncClientOptions): SyncApiClient {
         status: response.status,
         headers: response.headers,
         text: () => response.text(),
+        bytes: async () => new Uint8Array(await response.arrayBuffer()),
         url: response.url,
       };
     });
@@ -520,6 +529,48 @@ export function createSyncClient(options: SyncClientOptions): SyncApiClient {
     },
 
     postRecords,
+
+    /**
+     * Upstream `Client::download_packfile` + `get_packfile_download_url`:
+     * `GET api/v0/packfiles/{id}` on the authenticated client yields
+     * `{download_url}`; the blob itself comes from `lfs_client` — a bare
+     * client with no auth, no extra headers, and default redirect
+     * following (presigned URLs may redirect to a CDN).
+     */
+    async downloadPackfile(manifestId) {
+      const url = appendUrlPath(syncAddress, `api/v0/packfiles/${manifestId}`);
+      const response = await send("GET", url);
+      await checkedResponse(response, url);
+      const body = await parseBody(response, "packfile download");
+
+      // `PackfileDownloadResponse { download_url }` — serde `Url` requires
+      // an absolute URL, so a non-string or unparseable value fails here.
+      const downloadUrl =
+        isJsonObjectValue(body) && typeof body["download_url"] === "string"
+          ? body["download_url"]
+          : undefined;
+      if (downloadUrl === undefined) {
+        throw remoteRequest(
+          "packfile download response has an unexpected shape",
+        );
+      }
+      try {
+        new URL(downloadUrl);
+      } catch (error) {
+        throw remoteRequest("packfile download_url is not a valid URL", error);
+      }
+
+      const signal = AbortSignal.timeout(timeoutMs);
+      const blob = await fetchImpl(downloadUrl, {
+        method: "GET",
+        headers: {},
+        signal,
+        redirect: "follow",
+      });
+      blob.url ??= downloadUrl;
+      await checkedResponse(blob, downloadUrl);
+      return blob.bytes();
+    },
 
     async getServerCapability(name) {
       await capsChain;

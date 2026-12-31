@@ -59,6 +59,7 @@ import {
   type SyncLease,
   type SyncLeaseDeps,
 } from "./lease";
+import { createPackfileDownloadHooks } from "./packfile";
 import { createSyncSession, type SyncLog, type SyncMode } from "./session";
 import { SyncError } from "./errors";
 
@@ -461,12 +462,20 @@ export function createSyncService(deps: SyncServiceDeps): SyncService {
       trigger === "manual" && ctx.mode === "off" ? "upload" : ctx.mode;
 
     // Track downloaded history records for materialization; every other tag
-    // syncs opaquely through the same session.
+    // syncs opaquely through the same session. The packfile hook expands
+    // remote manifests into their covered history records (#65), storing
+    // through the same pending-tracking wrapper so expanded ids reconcile
+    // like loose downloads.
     const sessionStore = createPendingTrackingStore(ctx.records, ctx.pending);
     const session = createSyncSession({
       client,
       store: sessionStore,
       mode: sessionMode,
+      packfiles: createPackfileDownloadHooks({
+        client,
+        store: sessionStore,
+        ...(deps.log !== undefined ? { log: deps.log } : {}),
+      }),
       ...(deps.log !== undefined ? { log: deps.log } : {}),
     });
 
