@@ -530,9 +530,22 @@ export function inspectConfig(
 
   const extraHeadersRaw = getSetting(merged, "extra_headers");
   let extraHeaderCount = 0;
+  const extraHeaders: Record<string, string> = {};
   if (extraHeadersRaw !== undefined) {
     if (isRecord(extraHeadersRaw)) {
       extraHeaderCount = Object.keys(extraHeadersRaw).length;
+      // Upstream types `extra_headers` as `HashMap<String, SecretString>`;
+      // non-string values cannot be headers, so drop them with a warning
+      // rather than failing the whole inspection.
+      for (const [name, value] of Object.entries(extraHeadersRaw)) {
+        if (typeof value === "string") {
+          extraHeaders[name] = value;
+        } else {
+          warnings.push(
+            `extra_headers entry "${name}" is not a string; ignored`,
+          );
+        }
+      }
     } else {
       warnings.push("extra_headers has an unexpected type; ignored");
     }
@@ -572,6 +585,7 @@ export function inspectConfig(
     daemonTcpPort: readInt("daemon.tcp_port", 8889),
     ...(daemonSyncFrequency !== undefined ? { daemonSyncFrequency } : {}),
     extraHeaderCount,
+    extraHeaders,
     search,
     envOverrides,
     warnings,

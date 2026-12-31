@@ -13,6 +13,7 @@
  * excluded.
  */
 
+import { nowNs as wallClockNowNs } from "../time";
 import type {
   CommandRunStats,
   FrecencyMultipliers,
@@ -132,7 +133,7 @@ export function scoreCommandStats(
     frecencyMultipliers?: FrecencyMultipliers;
   },
 ): { score: number } {
-  const nowNs = options?.nowNs ?? BigInt(Date.now()) * NANOS_PER_SECOND;
+  const nowNs = options?.nowNs ?? wallClockNowNs();
   const frecency = computeFrecency(
     stats.runs,
     stats.lastTimestampNs,

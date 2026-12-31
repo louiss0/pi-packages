@@ -641,6 +641,34 @@ describe("SyncService — daemon index rebuild", () => {
   });
 });
 
+describe("SyncService — extra_headers", () => {
+  it("sends configured extra_headers on sync requests", async () => {
+    const home = join(dir, "atuin-home-headers");
+    mkdirSync(home, { recursive: true });
+    writeFileSync(
+      join(home, "config.toml"),
+      '[extra_headers]\n"X-Team" = "blue"\n',
+    );
+    const server = fakeServer({});
+    const seen: Record<string, string>[] = [];
+    const baseFetch = server.fetch;
+    const service = createSyncService({
+      ...serviceDeps(server, { ATUIN_HOME: home }),
+      fetch: async (url, init) => {
+        seen.push(init.headers);
+        return baseFetch(url, init);
+      },
+    });
+
+    const result = await service.manualSync();
+    expect(result.status, JSON.stringify(result)).toBe("synced");
+    expect(seen.length).toBeGreaterThan(0);
+    const first = seen[0]!;
+    expect(first["X-Team"] ?? first["x-team"]).toBe("blue");
+    service.close();
+  });
+});
+
 describe("SyncService — packfile download end to end", () => {
   it("expands a remote packfile manifest into materialized history", async () => {
     // Remote: one packfile manifest covering history idx 0..=2 plus its

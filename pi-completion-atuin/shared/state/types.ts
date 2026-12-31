@@ -248,6 +248,14 @@ export interface AtuinConfigInspection {
   daemonSyncFrequency?: string;
   /** Number of `extra_headers` entries (values are secrets — never shown). */
   extraHeaderCount: number;
+  /**
+   * Raw `extra_headers` name → value pairs, consumed only by the sync
+   * client's request builder (upstream `extra_headers_map`). SECRET: values
+   * may carry credentials — never render, log, notify, or persist them.
+   * Only string-valued entries are collected; non-string values are dropped
+   * with a config warning.
+   */
+  extraHeaders: Record<string, string>;
   /** Effective search/filter settings for completion and picker ranking. */
   search: AtuinSearchInspection;
   /** `ATUIN_*` env override names that were applied, for transparency. */

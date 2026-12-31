@@ -46,4 +46,15 @@ describe("renderAtuinStatus", () => {
     expect(text).toContain("config.toml parse failed: boom");
     expect(text).toContain("- legacy config /x is shadowed");
   });
+
+  it("surfaces secrets_filter = false and filter counts", () => {
+    const snapshot = baseSnapshot();
+    snapshot.config.secretsFilter = false;
+    snapshot.config.historyFilterCount = 2;
+    snapshot.config.extraHeaderCount = 1;
+    const text = renderAtuinStatusText(snapshot);
+    expect(text).toContain("secrets_filter off");
+    expect(text).toContain("history 2");
+    expect(text).toContain("extra headers 1");
+  });
 });

@@ -128,6 +128,7 @@ describe("inspectConfig file parsing", () => {
     expect(result.historyFilterCount).toBe(2);
     expect(result.cwdFilterCount).toBe(1);
     expect(result.extraHeaderCount).toBe(1);
+    expect(result.extraHeaders).toEqual({ "X-Team": "blue" });
     expect(result.warnings).toEqual([]);
   });
 

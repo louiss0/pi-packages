@@ -20,6 +20,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { verifyPinnedSchema } from "../state/store";
 import type { AtuinStoreInspection } from "../state/types";
+import { nowNs as wallClockNowNs } from "../time";
 import { decodeHistoryRow } from "./entries";
 import { compareRankedCommands, scoreCommandStats } from "./frecency";
 import {
@@ -260,7 +261,7 @@ class AtuinHistoryStoreImpl implements AtuinHistoryStore {
     const stats = this.queryCommandStats(query, {
       excludeAllFailed: query.excludeAllFailed === true,
     });
-    const nowNs = query.nowNs ?? BigInt(Date.now()) * 1_000_000n;
+    const nowNs = query.nowNs ?? wallClockNowNs();
     const scored = stats.map((stat) => ({
       ...stat,
       score: scoreCommandStats(stat, {

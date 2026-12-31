@@ -57,6 +57,7 @@ export function renderAtuinStatus(snapshot: AtuinStateSnapshot): string[] {
     `Backend:  ${snapshot.backend.configured} → ${snapshot.backend.resolved}`,
     `Daemon:   ${daemon.enabled ? "enabled" : "disabled"}${daemon.autostart ? " · autostart" : ""} · ${daemon.state}${daemon.pid !== undefined ? ` (pid ${daemon.pid}${daemon.version !== undefined ? `, v${daemon.version}` : ""})` : ""}`,
     `          socket ${daemon.socketPath ?? "n/a"}${daemon.socketExists ? " (exists)" : ""} · tcp :${daemon.tcpPort}`,
+    `Filters:  secrets_filter ${config.secretsFilter ? "on" : "off"} · history ${config.historyFilterCount} · cwd ${config.cwdFilterCount} · extra headers ${config.extraHeaderCount}`,
     "",
     "Stores:",
     storeLine(snapshot.stores.history),

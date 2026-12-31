@@ -21,6 +21,7 @@ import { inspectConfig } from "../state/config";
 import { resolveAtuinConfigLocation } from "../state/inspect";
 import { resolveCompletionQuery } from "../completion/query";
 import type { CompletionServiceDeps } from "../completion/service";
+import { nowNs as wallClockNowNs } from "../time";
 import {
   buildPickerCorpus,
   PickerCorpusCancelled,
@@ -163,7 +164,7 @@ export function createPickerService(
     options?: PickerServiceOpenOptions,
   ): Promise<PickerSession | null> => {
     pending ??= (async () => {
-      const nowNs = BigInt(Date.now()) * 1_000_000_000n;
+      const nowNs = wallClockNowNs();
       try {
         const corpus = await buildPickerCorpus(store, baseQuery, {
           nowNs,

@@ -14,6 +14,7 @@
  */
 
 import { scoreCommandStats } from "../history/frecency";
+import { nowNs as wallClockNowNs } from "../time";
 import type {
   AtuinHistoryStore,
   AtuinFilterMode,
@@ -88,7 +89,7 @@ export async function buildPickerCorpus(
   query: PickerCorpusQuery,
   options: BuildPickerCorpusOptions = {},
 ): Promise<PickerCorpus> {
-  const nowNs = options.nowNs ?? BigInt(Date.now()) * 1_000_000_000n;
+  const nowNs = options.nowNs ?? wallClockNowNs();
   const chunkSize = Math.max(1, options.chunkSize ?? 512);
   const yieldToEventLoop = options.yieldToEventLoop ?? defaultYield;
   const signal = options.signal;

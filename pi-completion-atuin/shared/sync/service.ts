@@ -502,6 +502,10 @@ export function createSyncService(deps: SyncServiceDeps): SyncService {
     const client: SyncApiClient = createSyncClient({
       syncAddress: ctx.config.syncAddress,
       auth: { scheme: auth.scheme, token: auth.token },
+      // User-configured `extra_headers` (upstream `settings.extra_headers`);
+      // the client applies its same-origin redirect policy when non-empty.
+      // Values are secrets — never logged or rendered.
+      extraHeaders: ctx.config.extraHeaders,
       ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}),
     });
 

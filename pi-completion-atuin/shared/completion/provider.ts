@@ -24,6 +24,7 @@
  *   `prefix + selected` concatenation.
  */
 
+import { nowNs as wallClockNowNs, nsFromMs } from "../time";
 import type { RankedCommand } from "../history/types";
 import type { AtuinCompletionSettings } from "../settings";
 import { replaceShellCommand, shellCommandEditAtEnd } from "./shell-command";
@@ -105,7 +106,7 @@ export function formatRankedCommandDescription(
 ): string {
   const runs = command.runs;
   const runLabel = runs === 1 ? "1 run" : `${runs} runs`;
-  const effectiveNow = nowNs ?? BigInt(Date.now()) * NANOS_PER_SECOND;
+  const effectiveNow = nowNs ?? wallClockNowNs();
   return `${runLabel} · ${relativeAgeLabel(command.lastTimestampNs, effectiveNow)}`;
 }
 
@@ -176,7 +177,7 @@ export class AtuinInlineCompletionProvider implements CompletionProvider {
       return null;
     }
 
-    const nowNs = BigInt((this.deps.now ?? Date.now)()) * NANOS_PER_SECOND;
+    const nowNs = nsFromMs((this.deps.now ?? Date.now)());
     return {
       items: ranked.map((command) => ({
         value: command.command,

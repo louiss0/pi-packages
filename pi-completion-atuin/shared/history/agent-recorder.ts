@@ -40,6 +40,7 @@
  */
 
 import { EXTENSION_NAME } from "../state/types";
+import { nsFromMs } from "../time";
 import type {
   AgentCommandRecord,
   HistoryRecorder,
@@ -104,8 +105,6 @@ export interface AgentExecutionRecorder {
   close(): void;
 }
 
-const NANOS_PER_MS = 1_000_000n;
-
 /** Pi shell tool name → recorded `shell` family. Anything else: ignored. */
 const SHELL_FAMILIES: Readonly<Record<string, string>> = {
   bash: "bash",
@@ -153,7 +152,7 @@ function durationNsOf(durationMs: number | undefined): bigint | undefined {
   ) {
     return undefined;
   }
-  return BigInt(Math.round(durationMs)) * NANOS_PER_MS;
+  return nsFromMs(Math.round(durationMs));
 }
 
 function errorDetail(error: unknown): string {

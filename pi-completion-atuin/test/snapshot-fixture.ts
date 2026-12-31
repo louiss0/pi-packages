@@ -52,6 +52,7 @@ export function baseSnapshot(
       daemonSystemdSocket: false,
       daemonTcpPort: 8889,
       extraHeaderCount: 0,
+      extraHeaders: {},
       search: {
         filters: [
           "global",

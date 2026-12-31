@@ -49,6 +49,7 @@ import {
   type SqliteDatabase,
 } from "../state/meta";
 import { EXTENSION_NAME } from "../state/types";
+import { nowNs as wallClockNowNs } from "../time";
 import { openRecordsStore, type RecordsStore } from "../records/store";
 import {
   createPendingTrackingStore,
@@ -891,7 +892,7 @@ export function createNodeHistoryRecorderDeps(
       mkdirSync(path, { recursive: true });
     },
     openDatabase: openNodeDatabase,
-    nowNs: () => BigInt(Date.now()) * 1_000_000n,
+    nowNs: wallClockNowNs,
     generateId: uuidv7,
     notify: () => undefined,
     backup: createNodeBackupDeps(),
