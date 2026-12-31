@@ -62,7 +62,7 @@ jobs:
           set -euo pipefail
           base="https://github.com/atuinsh/atuin/releases/download/${ATUIN_VERSION}"
           # Git Bash: RUNNER_TEMP is a Windows path — normalize to a POSIX
-          # path for mkdir/curl/tar/unzip, then convert back for Node.
+          # path for mkdir/curl/tar, then convert back for Node.
           if [ "${RUNNER_OS}" = "Windows" ]; then
             ext="zip"
             work="$(cygpath -u "${RUNNER_TEMP}")/atuin-${ATUIN_VERSION}"
@@ -78,8 +78,12 @@ jobs:
           curl -fsSL -o "${work}/atuin-server.${ext}" "${base}/atuin-server-${TARGET}.${ext}"
 
           if [ "${RUNNER_OS}" = "Windows" ]; then
-            unzip -q -o "${work}/atuin.${ext}" -d "${work}/cli"
-            unzip -q -o "${work}/atuin-server.${ext}" -d "${work}/server"
+            # Git Bash `tar` is GNU tar, which cannot read zip archives.
+            # Windows ships bsdtar (which reads zip) at System32\tar.exe;
+            # being a native binary it needs Windows paths, not POSIX ones.
+            bsdtar="$(cygpath -u "${SYSTEMROOT}/System32/tar.exe")"
+            "${bsdtar}" -xf "$(cygpath -w "${work}/atuin.${ext}")" -C "$(cygpath -w "${work}/cli")"
+            "${bsdtar}" -xf "$(cygpath -w "${work}/atuin-server.${ext}")" -C "$(cygpath -w "${work}/server")"
             cli_bin="$(cygpath -w "${work}/cli/atuin.exe")"
             server_bin="$(cygpath -w "${work}/server/atuin-server.exe")"
           else
